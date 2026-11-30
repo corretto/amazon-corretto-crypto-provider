@@ -92,7 +92,7 @@ enum HpkeTestSuite {
     return false;
   }
 
-  /** Gates on linked-library capability, independently of FIPS build flavor. */
+  /** Gates on linked-library capability and ACCP's FIPS exclusion. */
   void assumeAvailable() {
     assumeTrue(isAvailable(), this + " is not provided by the AWS-LC this build links");
   }

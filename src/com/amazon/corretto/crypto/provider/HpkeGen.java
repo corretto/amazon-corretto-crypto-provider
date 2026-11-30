@@ -32,8 +32,8 @@ class HpkeGen extends KeyPairGeneratorSpi {
 
   /**
    * Selects the suite for subsequent {@code generateKeyPair()} calls. Accepts {@link HpkeSpec} or
-   * JDK 26's {@code javax.crypto.spec.HPKEParameterSpec} for a supported base-mode suite provided
-   * by the linked AWS-LC. Info and encapsulation are ignored.
+   * JDK 26's {@code javax.crypto.spec.HPKEParameterSpec} for a supported base-mode suite available
+   * in this build. Info and encapsulation are ignored.
    *
    * <p>The {@code random} parameter is ignored; key generation draws from AWS-LC's DRBG.
    *

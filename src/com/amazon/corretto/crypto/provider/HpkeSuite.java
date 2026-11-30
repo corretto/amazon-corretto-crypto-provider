@@ -10,9 +10,11 @@ enum HpkeSuite {
   ML_KEM_1024_HKDF_SHA384_AES_256_GCM(HpkeSpec.ML_KEM_1024_HKDF_SHA384_AES_256_GCM);
 
   static {
-    // Availability comes from the linked AWS-LC, independently of build flavor, JDK version and
-    // ML-KEM service registration. Without the native library, no suite is available.
-    if (Loader.IS_AVAILABLE) {
+    // Availability comes from the linked AWS-LC, independently of JDK version and ML-KEM service
+    // registration. Without the native library, no suite is available. FIPS builds (other than
+    // experimental FIPS) expose none: AWS-LC implements HPKE outside its FIPS module boundary.
+    // TODO: drop the FIPS exclusion if AWS-LC-FIPS moves HPKE into the module boundary.
+    if (Loader.IS_AVAILABLE && (!Loader.FIPS_BUILD || Loader.EXPERIMENTAL_FIPS_BUILD)) {
       for (final HpkeSuite suite : values()) {
         final int[] lengths = nativeSuiteLengths(suite.kemId, suite.kdfId, suite.aeadId);
         if (lengths != null) {
@@ -71,7 +73,7 @@ enum HpkeSuite {
     return aeadOverhead;
   }
 
-  // Provider registration depends only on the linked AWS-LC's suite capabilities.
+  // Provider registration follows suite availability, including its FIPS exclusion.
   static boolean anyAvailable() {
     for (final HpkeSuite suite : values()) {
       if (suite.available) {

@@ -652,6 +652,7 @@ public final class AmazonCorrettoCryptoProvider extends java.security.Provider {
     this.shouldRegisterAesCfb = (!isFips() || isExperimentalFips());
 
     this.shouldRegisterMLKEM = Utils.isMlKemSupported();
+    // HpkeSuite excludes FIPS builds other than experimental FIPS, like AES-CFB above.
     this.shouldRegisterHpke = HpkeSuite.anyAvailable();
 
     // XECKeys were introduced in JDK11, but ACCP's keys aren't compatible until JDK12+.

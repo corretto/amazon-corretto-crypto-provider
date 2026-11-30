@@ -71,14 +71,14 @@ public class HpkeTest {
   private static final byte[] PLAINTEXT =
       "Beauty is truth, truth beauty".getBytes(StandardCharsets.UTF_8);
 
-  /** The first suite the linked AWS-LC provides; skips the test if there is none. */
+  /** The first suite available in this build; skips the test if there is none. */
   private static HpkeTestSuite anyAvailableSuite() {
     for (final HpkeTestSuite suite : HpkeTestSuite.values()) {
       if (suite.isAvailable()) {
         return suite;
       }
     }
-    assumeTrue(false, "the linked AWS-LC provides no HPKE suite");
+    assumeTrue(false, "this build provides no HPKE suite");
     throw new AssertionError("unreachable");
   }
 
@@ -172,10 +172,13 @@ public class HpkeTest {
 
   @Test
   public void testSuiteAvailabilityMatchesNativeSuiteTable() {
+    // TODO: drop the FIPS exclusion if AWS-LC-FIPS moves HPKE into the module boundary.
+    final boolean flavorAllowsHpke = !TestUtil.isFips() || TestUtil.isExperimentalFips();
     for (final HpkeTestSuite suite : HpkeTestSuite.values()) {
       final boolean available = suite.isAvailable();
       assertEquals(
-          NativeTestHooks.hpkeSuiteAvailable(suite.kemId, suite.kdfId, suite.aeadId),
+          flavorAllowsHpke
+              && NativeTestHooks.hpkeSuiteAvailable(suite.kemId, suite.kdfId, suite.aeadId),
           available,
           suite + ": Java availability differs from the native suite table");
     }
@@ -735,7 +738,7 @@ public class HpkeTest {
         suites.add(suite);
       }
     }
-    assumeTrue(!suites.isEmpty(), "the linked AWS-LC provides no HPKE suite");
+    assumeTrue(!suites.isEmpty(), "this build provides no HPKE suite");
     final KeyPair[] pairs = new KeyPair[suites.size()];
     for (int i = 0; i < pairs.length; i++) {
       pairs[i] = suites.get(i).generateKeyPair();
@@ -774,7 +777,7 @@ public class HpkeTest {
   }
 
   private static void assumeHpkeRegistered() {
-    assumeTrue(HpkeTestSuite.anyAvailable(), "the linked AWS-LC provides no HPKE suite");
+    assumeTrue(HpkeTestSuite.anyAvailable(), "this build provides no HPKE suite");
   }
 
   private static KeyPairGenerator generator() throws Exception {

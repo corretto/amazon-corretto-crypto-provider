@@ -30,8 +30,8 @@ public final class HpkePublicKey extends HpkeKey implements PublicKey {
    * @param spec the suite parameters
    * @param raw the raw public key bytes
    * @return the imported recipient public key
-   * @throws InvalidKeyException if the suite is not one that the linked AWS-LC provides, or {@code
-   *     raw} has the wrong length or is rejected by AWS-LC
+   * @throws InvalidKeyException if the suite is not available in this build, or {@code raw} has the
+   *     wrong length or is rejected by AWS-LC
    * @throws IllegalArgumentException if {@code spec} or {@code raw} is null
    */
   public static HpkePublicKey fromEncoded(final HpkeSpec spec, final byte[] raw)

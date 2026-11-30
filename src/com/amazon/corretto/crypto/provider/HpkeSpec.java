@@ -21,10 +21,10 @@ import java.util.Objects;
  *   <li>{@link #ML_KEM_1024_HKDF_SHA384_AES_256_GCM}
  * </ul>
  *
- * <p>Suite support depends on the linked AWS-LC and is checked when a Cipher or KeyPairGenerator is
- * initialized, or a key is imported with {@code fromEncoded}. ACCP also accepts JDK 26's {@code
- * javax.crypto.spec.HPKEParameterSpec} for supported base-mode suites; PSK and auth modes are
- * unsupported.
+ * <p>Suite support depends on the linked AWS-LC, is absent in ACCP-FIPS, and is checked when a
+ * Cipher or KeyPairGenerator is initialized, or a key is imported with {@code fromEncoded}. ACCP
+ * also accepts JDK 26's {@code javax.crypto.spec.HPKEParameterSpec} for supported base-mode suites;
+ * PSK and auth modes are unsupported.
  *
  * <p>Instances are immutable, so the constants are safe to share. Byte arrays are copied on the way
  * in and on the way out.
