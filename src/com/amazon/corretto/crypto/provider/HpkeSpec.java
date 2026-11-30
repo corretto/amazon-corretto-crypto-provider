@@ -308,7 +308,7 @@ public final class HpkeSpec implements AlgorithmParameterSpec {
   /**
    * Lazy, cached reflection preserves JDK 8 compatibility. Handles return {@code int} or {@code
    * Object} to avoid linking newer types such as {@code AsymmetricKey}. {@code CLASS} stays null if
-   * lookup fails or unknown instance methods could hide new fields.
+   * lookup fails.
    */
   private static final class JdkSpec {
     static final Class<?> CLASS;

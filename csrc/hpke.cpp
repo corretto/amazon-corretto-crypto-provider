@@ -403,7 +403,8 @@ extern "C" JNIEXPORT void JNICALL Java_com_amazon_corretto_crypto_provider_HpkeC
     free_hpke_ctx(reinterpret_cast<EVP_HPKE_CTX*>(ctxPtr));
 }
 
-// Probe AWS-LC directly; using lookup_suite here would make the availability check circular.
+// Reports whether ACCP's suite table lists this suite. The table is compiled from the linked AWS-LC's hpke.h, so this
+// checks the Java-side probe against the table, not against AWS-LC independently.
 extern "C" JNIEXPORT jboolean JNICALL Java_com_amazon_corretto_crypto_provider_test_NativeTestHooks_hpkeSuiteAvailable(
     JNIEnv*, jclass, jint kemId, jint kdfId, jint aeadId)
 {

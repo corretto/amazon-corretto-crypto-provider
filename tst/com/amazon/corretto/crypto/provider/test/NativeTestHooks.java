@@ -32,7 +32,7 @@ public class NativeTestHooks {
   public static native void borrowCheckRange(
       byte[] array, int offset, int length, int off2, int len2);
 
-  /** Checks AWS-LC's accessors for the curated suites, independently of ACCP's suite table. */
+  /** Whether ACCP's native suite table, compiled from the linked AWS-LC, lists the suite. */
   public static native boolean hpkeSuiteAvailable(int kemId, int kdfId, int aeadId);
 
   /**

@@ -171,13 +171,13 @@ public class HpkeTest {
   }
 
   @Test
-  public void testSuiteAvailabilityMatchesLinkedAwsLc() {
+  public void testSuiteAvailabilityMatchesNativeSuiteTable() {
     for (final HpkeTestSuite suite : HpkeTestSuite.values()) {
       final boolean available = suite.isAvailable();
       assertEquals(
           NativeTestHooks.hpkeSuiteAvailable(suite.kemId, suite.kdfId, suite.aeadId),
           available,
-          suite + ": ACCP availability differs from the linked AWS-LC capability");
+          suite + ": Java availability differs from the native suite table");
     }
   }
 
