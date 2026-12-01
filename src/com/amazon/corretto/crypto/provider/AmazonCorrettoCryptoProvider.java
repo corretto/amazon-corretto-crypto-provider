@@ -230,6 +230,7 @@ public final class AmazonCorrettoCryptoProvider extends java.security.Provider {
     addService("Cipher", "RSA/ECB/OAEPWithSHA1AndMGF1Padding", "RsaCipher$OAEPSha1");
 
     if (shouldRegisterHpke) {
+      // Standard name, like ECDH/XDH; SupportedKeyClasses makes the JCA skip ACCP for JDK 26 keys.
       addService(
           "Cipher",
           "HPKE",
