@@ -391,12 +391,12 @@ public class MlKemTest {
   @ParameterizedTest
   @MethodSource("mlKemParamSets")
   public void testPrivateKeyChoicesParse(String paramSet) throws Exception {
-    // ACCP parses the seed and expandedKey CHOICEs of RFC 9935 Section 6 in every build. ACCP's
-    // regular-FIPS fallover parser exists to stand in for AWS-LC's decoder, so it accepts exactly
-    // these two and no more (see the both CHOICE in testBothChoiceFollowsLinkedAwsLc). The
-    // AWS-LC-FIPS release branches decode neither, so in regular FIPS the fallover parser is what
-    // accepts both encodings here. Every assertion is encoding-independent: the two encodings carry
-    // the same key material, so each must decapsulate a given ciphertext to the same shared secret.
+    // ACCP parses the seed and expandedKey CHOICEs of RFC 9935 Section 6 in every build. Those
+    // are the two mainline AWS-LC implements, and ACCP's fallover parser stands in for whichever
+    // of them the linked AWS-LC does not decode, so it accepts exactly those two and no more (see
+    // the both CHOICE in testBothChoiceFollowsLinkedAwsLc). Every assertion is
+    // encoding-independent: the two encodings carry the same key material, so each must
+    // decapsulate a given ciphertext to the same shared secret.
     KeyPairGenerator bcKeyGen = KeyPairGenerator.getInstance("ML-KEM", TestUtil.BC_PROVIDER);
     bcKeyGen.initialize(TestUtil.getMlKemParamSpec(paramSet));
     KeyPair bcKeyPair = bcKeyGen.generateKeyPair();
@@ -466,7 +466,7 @@ public class MlKemTest {
     // holding a stock BouncyCastle key hands to ACCP. Whether ACCP accepts it is a property of the
     // AWS-LC this build links, so key it on TestUtil's probe rather than on the build flavor.
     //
-    // ACCP's regular-FIPS fallover parser in keyutils.cpp rejects the CHOICE whatever the linked
+    // ACCP's fallover parser in keyutils.cpp rejects the CHOICE whatever the linked
     // AWS-LC does, so that deleting the parser on the FIPS bump cannot withdraw support ACCP had
     // advertised. The probe is the only thing that decides which branch runs, so moving a pin onto
     // an AWS-LC that decodes the CHOICE switches this test over on its own; see build.gradle, where
@@ -563,10 +563,10 @@ public class MlKemTest {
   @MethodSource("mlKemParamSets")
   public void testImportedPrivateKeyPublicKeyAvailability(String paramSet) throws Throwable {
     // A seed-imported ML-KEM private key derives the whole key pair, so it carries its public key.
-    // Whether an expandedKey-imported one does depends on the decoder: ACCP's fallover parser sets
-    // only the raw secret key, as early mainline AWS-LC did, so the public key is unpopulated and
-    // encoding it fails; a later AWS-LC recovers it from the decapsulation key, which embeds it.
-    // Pinned here per decoder so neither answer can change silently.
+    // Whether an expandedKey-imported one does is whatever AWS-LC's own priv_decode does, since
+    // every build ACCP pins decodes that CHOICE there: some versions set only the raw secret key,
+    // so the public key is unpopulated and encoding it fails, and some recover it from the
+    // decapsulation key, which embeds it.
     KeyPairGenerator bcKeyGen = KeyPairGenerator.getInstance("ML-KEM", TestUtil.BC_PROVIDER);
     bcKeyGen.initialize(TestUtil.getMlKemParamSpec(paramSet));
     KeyPair bcKeyPair = bcKeyGen.generateKeyPair();
@@ -585,16 +585,9 @@ public class MlKemTest {
     PrivateKey fromExpanded =
         accpKf.generatePrivate(new PKCS8EncodedKeySpec(bcPriv.getPrivateKey(false).getEncoded()));
     PublicKey pubFromExpanded = TestUtil.sneakyInvoke(fromExpanded, "getPublicKey");
-    if (TestUtil.linkedAwsLcLacksMlKemPrivDecode()) {
-      // ACCP's fallover parser is the whole decoder here, so hold it to what it documents.
-      // Populating the public key would advertise a capability that vanishes when the parser is
-      // deleted on the FIPS bump.
-      assertThrows(RuntimeCryptoException.class, pubFromExpanded::getEncoded);
-      return;
-    }
-    // AWS-LC's own decoder answers, so take whichever answer that version gives. The one thing it
-    // may not do is report a wrong public key: the encapsulation key sits at a fixed offset inside
-    // the decapsulation key, and reading it from the wrong one yields bytes of the right length.
+    // Take whichever answer that version gives. The one thing it may not do is report a wrong
+    // public key: the encapsulation key sits at a fixed offset inside the decapsulation key, and
+    // reading it from the wrong one yields bytes of the right length.
     try {
       assertArrayEquals(
           spki,
@@ -823,26 +816,12 @@ public class MlKemTest {
    * Asserts that a PKCS#8 encoding carrying one malformed field that no ML-KEM encoder emits is
    * never absorbed into the key.
    *
-   * <p>Which of the two acceptable answers a build gives turns on the AWS-LC it links rather than
-   * on the build flavor, and the inputs that distinguish the two decoders are exactly these, so
-   * there is nothing to probe with: key it on the reported version, via {@link
-   * TestUtil#linkedAwsLcLacksMlKemPrivDecode}. Where ACCP's fallover parser in keyutils.cpp is the
-   * whole decoder, hold it to the strictness it documents -- these are the only assertions anywhere
-   * that pin it, and without them the checks could be deleted and every build would still pass.
-   * Where the linked AWS-LC decodes ML-KEM itself, its answer is whatever that version does, so
-   * accept either and require only that an accepted key re-encodes to exactly the well-formed
-   * encoding the field was grafted onto.
-   *
-   * <p>TODO [AWS-LC-FIPS 4.x]: drop the tolerance once the FIPS module implements priv_decode for
-   * ML-KEM. parseMLKEMPrivateKey goes away with it, and every build then answers with AWS-LC's
-   * decoder rather than ACCP's own.
+   * <p>Every build decodes ML-KEM with AWS-LC's own priv_decode, so the answer is whatever that
+   * version does: accept either rejection or acceptance, and require only that an accepted key
+   * re-encodes to exactly the well-formed encoding the field was grafted onto.
    */
   private static void assertMalformedFieldNotAbsorbed(
       KeyFactory keyFactory, String label, byte[] wellFormed, byte[] malformed) throws Exception {
-    if (TestUtil.linkedAwsLcLacksMlKemPrivDecode()) {
-      assertPrivateKeyRejected(keyFactory, label, malformed);
-      return;
-    }
     try {
       PrivateKey ignored = keyFactory.generatePrivate(new PKCS8EncodedKeySpec(malformed));
       assertArrayEquals(
@@ -1138,8 +1117,8 @@ public class MlKemTest {
   @ParameterizedTest
   @MethodSource("mlKemParamSets")
   public void testPrivateKeyEncodingIsSeedFormat(String paramSet) throws Exception {
-    // ACCP cannot EMIT the seed encoding against an AWS-LC that stores no keygen seed, such as the
-    // AWS-LC-FIPS 3.1.0 that regular FIPS pins: getEncoded() produces the expanded form instead.
+    // ACCP cannot EMIT the seed encoding against an AWS-LC that stores no keygen seed, as the FIPS
+    // module does not: getEncoded() produces the expanded form instead.
     // (Seed PARSING is supported everywhere; see testPrivateKeyChoicesParse, which also pins the
     // expanded form those builds emit here.) Keyed on the linked AWS-LC rather than on the FIPS
     // build flavor, so that this skips only where the capability is genuinely absent -- see
