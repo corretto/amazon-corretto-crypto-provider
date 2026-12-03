@@ -25,9 +25,12 @@
 //   DIGEST_NAME       openssl EVP accessor suffix, e.g. sha3_256 -> EVP_sha3_256
 //   JAVA_CLASS_NAME   ACCP SPI class token, e.g. SHA3256 (for SHA3256Spi)
 //   DIGEST_LENGTH     digest output length, in bytes
-//   DIGEST_BLOCK_SIZE hash block size (the Keccak rate) in bytes; used only as
-//                     the small-input fast-path scratch size
 //   plus an #include of the appropriate openssl header
+
+// Inputs at or below this size are copied into a stack buffer instead of
+// borrowed, which trades a copy against the JNI calls a jni_borrow costs. Any
+// value splits the two the same way, so one serves every digest built here.
+#define FAST_PATH_SCRATCH_SIZE 256
 
 // Size, in bytes, of the serialized md_data hash state stored in the Java
 // context byte[]. This is sizeof(KECCAK1600_CTX) and is identical for every
@@ -185,23 +188,20 @@ JNIEXPORT void JNICALL JNI_NAME(fastDigest)(
         EVP_MD_CTX_auto ctx = EVP_MD_CTX_auto::from(EVP_MD_CTX_new());
         CHECK_OPENSSL(ctx.isInitialized());
 
-        // Inputs at or below this size are copied into a small stack scratch
-        // buffer to avoid a jni_borrow; the exact threshold is not significant.
-        const size_t scratchSize = DIGEST_BLOCK_SIZE;
         SecureBuffer<uint8_t, DIGEST_LENGTH> digest;
 
         if (unlikely(!EVP_DigestInit(ctx, MD()))) {
             throw java_ex::from_openssl(EX_RUNTIME_CRYPTO, "Unable to initialize context");
         }
 
-        if (static_cast<size_t>(dataLength) > scratchSize) {
+        if (static_cast<size_t>(dataLength) > FAST_PATH_SCRATCH_SIZE) {
             java_buffer dataBuffer = java_buffer::from_array(env, dataArray, bufOffset, dataLength);
             jni_borrow dataBorrow(env, dataBuffer, "data");
             if (unlikely(!EVP_DigestUpdate(ctx, dataBorrow.data(), dataBorrow.len()))) {
                 throw java_ex::from_openssl(EX_RUNTIME_CRYPTO, "Unable to update context");
             }
         } else {
-            SecureBuffer<uint8_t, scratchSize> scratch;
+            SecureBuffer<uint8_t, FAST_PATH_SCRATCH_SIZE> scratch;
             env->GetByteArrayRegion(dataArray, bufOffset, dataLength, reinterpret_cast<jbyte*>(scratch.buf));
             if (unlikely(!EVP_DigestUpdate(ctx, scratch, dataLength))) {
                 throw java_ex::from_openssl(EX_RUNTIME_CRYPTO, "Unable to update context");
