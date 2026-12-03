@@ -561,6 +561,42 @@ public class MlKemTest {
 
   @ParameterizedTest
   @MethodSource("mlKemParamSets")
+  public void testExpandedKeyValidationFollowsLinkedAwsLc(String paramSet) throws Exception {
+    // FIPS 203 Section 7.3 requires an expandedKey import to check the H(ek) it carries against the
+    // encapsulation key stored beside it. Corrupting that hash leaves every length intact, so a
+    // decoder that only measures its input accepts the key while one that runs the check rejects
+    // it. ACCP owes whichever answer the linked AWS-LC gives: every AWS-LC it builds against
+    // decodes this CHOICE in kem_priv_decode, so a second decoder here that re-accepted a rejected
+    // key would withdraw a check the module performs.
+    //
+    // mlKemAcceptsBothChoice is the probe, because aws/aws-lc#3452 added the both CHOICE and this
+    // validation together and no AWS-LC carries one without the other.
+    KeyPairGenerator bcKeyGen = KeyPairGenerator.getInstance("ML-KEM", TestUtil.BC_PROVIDER);
+    bcKeyGen.initialize(TestUtil.getMlKemParamSpec(paramSet));
+    MLKEMPrivateKey bcPriv = (MLKEMPrivateKey) bcKeyGen.generateKeyPair().getPrivate();
+    byte[] expandedForm = bcPriv.getPrivateKey(false).getEncoded();
+    ASN1Encodable algorithm = ASN1Sequence.getInstance(expandedForm).getObjectAt(1);
+    byte[] expanded = ASN1OctetString.getInstance(privateKeyChoiceBytes(expandedForm)).getOctets();
+
+    // FIPS 203 encodes dk as dk_PKE || ek || H(ek) || z, where H(ek) and z are 32 bytes each, so
+    // H(ek) begins 64 bytes before the end for every parameter set.
+    byte[] corrupted = expanded.clone();
+    corrupted[corrupted.length - 64] ^= 0x01;
+
+    KeyFactory keyFactory = KeyFactory.getInstance(paramSet, NATIVE_PROVIDER);
+    byte[] der = pkcs8WithPrivateKeyChoice(algorithm, new DEROctetString(corrupted));
+    String label = paramSet + " an expandedKey whose H(ek) does not match its encapsulation key";
+    if (TestUtil.mlKemAcceptsBothChoice()) {
+      assertPrivateKeyRejected(keyFactory, label, der);
+    } else {
+      assertNotNull(
+          keyFactory.generatePrivate(new PKCS8EncodedKeySpec(der)),
+          label + " parses where the linked AWS-LC checks only the length");
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("mlKemParamSets")
   public void testImportedPrivateKeyPublicKeyAvailability(String paramSet) throws Throwable {
     // A seed-imported ML-KEM private key derives the whole key pair, so it carries its public key.
     // Whether an expandedKey-imported one does is whatever AWS-LC's own priv_decode does, since
