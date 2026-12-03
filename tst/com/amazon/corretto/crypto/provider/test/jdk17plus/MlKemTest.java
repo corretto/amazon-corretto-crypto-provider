@@ -543,8 +543,17 @@ public class MlKemTest {
     PrivateKey fromExpanded =
         accpKf.generatePrivate(new PKCS8EncodedKeySpec(bcPriv.getPrivateKey(false).getEncoded()));
     PublicKey pubFromExpanded = TestUtil.sneakyInvoke(fromExpanded, "getPublicKey");
-    // An expandedKey-imported private key carries no public key, so encoding it fails.
-    assertThrows(RuntimeCryptoException.class, pubFromExpanded::getEncoded);
+    // Whether an expandedKey import populates the public key is AWS-LC's call, and
+    // mainline has given both answers, so assert only what every version owes us: the
+    // key either refuses to encode or encodes to the right SPKI, never to a wrong one.
+    try {
+      assertArrayEquals(
+          spki,
+          pubFromExpanded.getEncoded(),
+          paramSet + " an expandedKey-imported private key must not yield a wrong public key");
+    } catch (final RuntimeCryptoException e) {
+      // This AWS-LC leaves the public key unpopulated, so encoding it cannot succeed.
+    }
   }
 
   @ParameterizedTest
