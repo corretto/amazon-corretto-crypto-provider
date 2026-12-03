@@ -391,12 +391,12 @@ public class MlKemTest {
   @ParameterizedTest
   @MethodSource("mlKemParamSets")
   public void testPrivateKeyChoicesParse(String paramSet) throws Exception {
-    // ACCP parses the seed and expandedKey CHOICEs of RFC 9935 Section 6 in every build. Those
-    // are the two mainline AWS-LC implements, and ACCP's fallover parser stands in for whichever
-    // of them the linked AWS-LC does not decode, so it accepts exactly those two and no more (see
-    // the both CHOICE in testBothChoiceFollowsLinkedAwsLc). Every assertion is
-    // encoding-independent: the two encodings carry the same key material, so each must
-    // decapsulate a given ciphertext to the same shared secret.
+    // The seed and expandedKey CHOICEs of RFC 9935 Section 6 are the two every build accepts:
+    // ACCP's fallover parser stands in for whichever of them the linked AWS-LC does not decode.
+    // The both CHOICE is the one whose answer the linked AWS-LC decides, so it is pinned in
+    // testBothChoiceFollowsLinkedAwsLc rather than here. Every assertion is encoding-independent:
+    // the two encodings carry the same key material, so each must decapsulate a given ciphertext
+    // to the same shared secret.
     KeyPairGenerator bcKeyGen = KeyPairGenerator.getInstance("ML-KEM", TestUtil.BC_PROVIDER);
     bcKeyGen.initialize(TestUtil.getMlKemParamSpec(paramSet));
     KeyPair bcKeyPair = bcKeyGen.generateKeyPair();
