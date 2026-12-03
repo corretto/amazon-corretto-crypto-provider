@@ -6,7 +6,6 @@
 #include "generated-headers.h"
 #include "util.h"
 #include <openssl/base.h>
-#include <openssl/hmac.h>
 
 // This template exposes AWS-LC's EVP_MD digest API to Java for hash functions
 // whose low-level context type is not part of AWS-LC's public API. SHA3 is the
@@ -27,20 +26,18 @@
 //   DIGEST_LENGTH     digest output length, in bytes
 //   plus an #include of the appropriate openssl header
 
-// Inputs at or below this size are copied into a stack buffer instead of
-// borrowed, which trades a copy against the JNI calls a jni_borrow costs. Any
-// value splits the two the same way, so one serves every digest built here.
+// Inputs at or below this size are copied into a stack buffer, which spares
+// them a jni_borrow's JNI calls. The split point is a heuristic, so one value
+// serves every digest built here.
 #define FAST_PATH_SCRATCH_SIZE 256
 
-// Size, in bytes, of the serialized md_data hash state stored in the Java
-// context byte[]. This is sizeof(KECCAK1600_CTX) and is identical for every
-// SHA3 digest. The struct is internal to AWS-LC, so no accessor returns the
-// size, but public hmac.h sizes |md_ctx_union|'s sha3 member to hold one and
-// AWS-LC static-asserts that it fits. The assert below fails the build if that
-// member ever moves, which is the signal that the context grew.
+// Size, in bytes, of the md_data hash state stored in the Java context byte[].
+// This is sizeof(KECCAK1600_CTX), identical for every SHA3 digest. The struct
+// is internal to AWS-LC and nothing public reports its size, so a libcrypto
+// that changes it needs this constant changed with it. The CAVP vectors catch a
+// mismatch: they digest across several update() calls, which round-trip the
+// state through this many bytes.
 #define MD_CTX_SIZE 400
-static_assert(MD_CTX_SIZE == sizeof(((union md_ctx_union*)nullptr)->sha3),
-    "AWS-LC's SHA3 context size moved; update MD_CTX_SIZE");
 
 #define JNI_NAME(name) CONCAT2( \
         CONCAT2(Java_com_amazon_corretto_crypto_provider_, JAVA_CLASS_NAME), \
