@@ -29,6 +29,10 @@ MessageDigest algorithms:
 * SHA-256
 * SHA-1
 * MD5
+* SHA3-512
+* SHA3-384
+* SHA3-256
+* SHA3-224
 
 Mac algorithms:
 * HmacSHA512

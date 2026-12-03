@@ -1117,18 +1117,32 @@ public class RsaCipherTest {
 
     // Verify no release of data even on bad padding
     if (!NO_PADDING.equals(padding)) {
+      // A corrupted ciphertext decrypts to a random value, which v1.5 unpadding accepts
+      // about once in 2^16 tries, so no single corruption can be required to fail. Check
+      // the release property on each corruption that is rejected, and require the run to
+      // have seen a rejection at all.
       final byte[] result = new byte[ciphertext.length]; // Full size
-      ciphertext[3] ^= 0x13; // Just twiddle some bits
-      assertThrows(
-          BadPaddingException.class,
-          () -> decrypt.doFinal(ciphertext, 0, ciphertext.length, result, 0));
-      assertArrayEquals(new byte[ciphertext.length], result);
+      int rejections = 0;
+      for (int twiddle = 1; twiddle <= 8; twiddle++) {
+        final byte[] candidate = ciphertext.clone();
+        candidate[3] ^= (byte) twiddle;
 
-      Arrays.fill(result, (byte) 0);
-      ByteBuffer ciphertextBuff = ByteBuffer.wrap(ciphertext);
-      ByteBuffer resultBuff = ByteBuffer.wrap(result);
-      assertThrows(BadPaddingException.class, () -> decrypt.doFinal(ciphertextBuff, resultBuff));
-      assertArrayEquals(new byte[ciphertext.length], result);
+        Arrays.fill(result, (byte) 0);
+        try {
+          decrypt.doFinal(candidate, 0, candidate.length, result, 0);
+          continue; // Unpadding took the random value, so there is no rejection to check.
+        } catch (final BadPaddingException expected) {
+          rejections++;
+        }
+        assertArrayEquals(new byte[candidate.length], result);
+
+        Arrays.fill(result, (byte) 0);
+        final ByteBuffer ciphertextBuff = ByteBuffer.wrap(candidate);
+        final ByteBuffer resultBuff = ByteBuffer.wrap(result);
+        assertThrows(BadPaddingException.class, () -> decrypt.doFinal(ciphertextBuff, resultBuff));
+        assertArrayEquals(new byte[candidate.length], result);
+      }
+      assertTrue(rejections > 0, "No corruption of the ciphertext was rejected");
     }
   }
 

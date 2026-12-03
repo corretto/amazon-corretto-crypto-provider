@@ -6,20 +6,17 @@ import static com.amazon.corretto.crypto.provider.test.TestUtil.assumeMinimumVer
 import static java.util.logging.Logger.getLogger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.abort;
 
 import com.amazon.corretto.crypto.provider.AmazonCorrettoCryptoProvider;
 import com.amazon.corretto.crypto.provider.test.TestResultLogger;
 import java.net.ConnectException;
-import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.security.Security;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Date;
-import java.util.HashSet;
-import java.util.Set;
 import javax.crypto.Cipher;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
@@ -61,9 +58,6 @@ public class ExternalHTTPSIntegrationTest {
         "https://rsa2048.badssl.com/",
         "https://rsa8192.badssl.com/"
       };
-
-  private static final Set<String> ignorableDomains =
-      new HashSet<>(Arrays.asList("https://example.com"));
 
   public static Object[][] data() {
     ArrayList<Object[]> cases = new ArrayList<>();
@@ -161,11 +155,14 @@ public class ExternalHTTPSIntegrationTest {
       assertTrue(
           connection.getResponseCode() > 0,
           "Retrieved non-sensical response code: " + connection.getResponseCode());
-    } catch (ConnectException | SocketTimeoutException e) {
-      // For some domains, we ignore these exceptions due to outages.
-      if (!ignorableDomains.contains(urlStr)) {
+    } catch (ConnectException e) {
+      // badssl.com is a third party with no availability commitment to us, and its
+      // outages fail cases across the matrix at once. Skip the case it took down, while
+      // a host we do depend on still fails, so a CI fleet with no egress stays red.
+      if (!urlStr.contains("badssl.com")) {
         throw e;
       }
+      abort("Could not reach " + urlStr + ": " + e);
     } finally {
       try {
         connection.getInputStream().close();
