@@ -30,6 +30,7 @@ import java.security.KeyPairGenerator;
 import java.security.PrivateKey;
 import java.security.Provider;
 import java.security.PublicKey;
+import java.security.Signature;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.ECPublicKey;
 import java.security.interfaces.RSAPrivateCrtKey;
@@ -82,7 +83,8 @@ public class EvpKeyFactoryTest {
     assumeMinimumVersion("2.0.0", NATIVE_PROVIDER);
     for (Provider.Service service : NATIVE_PROVIDER.getServices()) {
       if ("KeyFactory".equals(service.getType())) {
-        ALGORITHMS.add(service.getAlgorithm());
+        final String algorithm = service.getAlgorithm();
+        ALGORITHMS.add(algorithm);
       }
     }
 
@@ -291,6 +293,38 @@ public class EvpKeyFactoryTest {
     assertThrows(InvalidKeyException.class, () -> nativeFactory.translateKey(nullPrivateKey));
   }
 
+  // A key returned by KeyFactory.translateKey belongs to the caller: using it in an ACCP Signature
+  // must not destroy it. It was previously marked ephemeral, so the Signature released it after one
+  // use and a later getEncoded() threw IllegalStateException("Key has been destroyed").
+  @Test
+  public void translatedKeyRemainsUsableAfterSigning() throws Exception {
+    final KeyPair foreign = KeyPairGenerator.getInstance("RSA", "SunRsaSign").generateKeyPair();
+    final KeyFactory nativeFactory = KeyFactory.getInstance("RSA", NATIVE_PROVIDER);
+    final PrivateKey translated = (PrivateKey) nativeFactory.translateKey(foreign.getPrivate());
+
+    final Signature signer = Signature.getInstance("SHA256withRSA", NATIVE_PROVIDER);
+    for (int i = 0; i < 2; i++) {
+      signer.initSign(translated);
+      signer.update(new byte[] {1, 2, 3});
+      signer.sign();
+    }
+
+    assertArrayEquals(foreign.getPrivate().getEncoded(), translated.getEncoded());
+  }
+
+  // The KeyFactory contract requires InvalidKeySpecException, not NullPointerException, for a null
+  // KeySpec (JCK KeyFactoryTests generatePublic_nullKeySpec).
+  @ParameterizedTest(name = "{1}")
+  @MethodSource("allPairs")
+  public void nullKeySpec(final KeyPair keyPair, final String testName) throws Exception {
+    final KeyFactory nativeFactory =
+        KeyFactory.getInstance(keyPair.getPublic().getAlgorithm(), NATIVE_PROVIDER);
+
+    assertThrows(InvalidKeySpecException.class, () -> nativeFactory.generatePublic(null));
+
+    assertThrows(InvalidKeySpecException.class, () -> nativeFactory.generatePrivate(null));
+  }
+
   @ParameterizedTest(name = "{1}")
   @MethodSource("allPairs")
   public void nullFormat(final KeyPair keyPair, final String testName) throws Exception {
@@ -329,11 +363,31 @@ public class EvpKeyFactoryTest {
             ? KeyFactory.getInstance(algorithm)
             : KeyFactory.getInstance(algorithm, getAlternateProvider(algorithm));
 
+    // ACCP hands back an already-PKCS#8-encoded key's own bytes, so a spec taken straight from a
+    // key another provider generated is that provider's encoding, not ACCP's. JDK 24 and later
+    // generate the ML-KEM pairs themselves, so translate those into ACCP first; otherwise the
+    // assertions below measure the JDK's encoding instead of ACCP's.
+    final PrivateKey nativePrivKey =
+        isMlKem(algorithm) ? (PrivateKey) nativeFactory.translateKey(privKey) : privKey;
     final PKCS8EncodedKeySpec nativeSpec =
-        nativeFactory.getKeySpec(privKey, PKCS8EncodedKeySpec.class);
-    final PKCS8EncodedKeySpec jceSpec = jceFactory.getKeySpec(privKey, PKCS8EncodedKeySpec.class);
+        nativeFactory.getKeySpec(nativePrivKey, PKCS8EncodedKeySpec.class);
 
-    assertArrayEquals(jceSpec.getEncoded(), nativeSpec.getEncoded(), "PKCS #8 encodings match");
+    if (isMlKemWithExpandedOnlyEncoding(algorithm)) {
+      // Against an AWS-LC that retains no keygen seed, ACCP always emits the RFC 9935 expandedKey
+      // form for ML-KEM private keys. Other providers may emit the seed form for the same key, so
+      // the two encodings need not be byte-identical. Assert that ACCP's own encoding round-trips
+      // unchanged instead of comparing against another provider's bytes.
+      // TODO: compare against the alternate provider once every AWS-LC-FIPS ACCP can link supports
+      // seed-format ML-KEM private keys.
+      final PrivateKey reparsed = nativeFactory.generatePrivate(nativeSpec);
+      assertArrayEquals(
+          nativeSpec.getEncoded(),
+          nativeFactory.getKeySpec(reparsed, PKCS8EncodedKeySpec.class).getEncoded(),
+          "ACCP PKCS #8 encoding round-trips unchanged");
+    } else {
+      final PKCS8EncodedKeySpec jceSpec = jceFactory.getKeySpec(privKey, PKCS8EncodedKeySpec.class);
+      assertArrayEquals(jceSpec.getEncoded(), nativeSpec.getEncoded(), "PKCS #8 encodings match");
+    }
 
     // Get a spec with extra data
     final byte[] validSpec = nativeSpec.getEncoded();
@@ -400,6 +454,37 @@ public class EvpKeyFactoryTest {
         specs.jceSample.getPublicExponent(),
         specs.nativeSample.getPublicExponent(),
         "Public Exponent");
+  }
+
+  @ParameterizedTest(name = "{1}")
+  @MethodSource("rsaPairs")
+  public void rsaPublicKeySpecRejectsNonPositiveValues(final KeyPair keyPair, final String testName)
+      throws Exception {
+    final KeyFactory nativeFactory = KeyFactory.getInstance("RSA", NATIVE_PROVIDER);
+    final RSAPublicKey pubKey = (RSAPublicKey) keyPair.getPublic();
+    final BigInteger modulus = pubKey.getModulus();
+    final BigInteger exponent = pubKey.getPublicExponent();
+
+    assertThrows(
+        InvalidKeySpecException.class,
+        () -> nativeFactory.generatePublic(new RSAPublicKeySpec(BigInteger.ZERO, BigInteger.ZERO)));
+    assertThrows(
+        InvalidKeySpecException.class,
+        () -> nativeFactory.generatePublic(new RSAPublicKeySpec(BigInteger.ZERO, exponent)));
+    assertThrows(
+        InvalidKeySpecException.class,
+        () -> nativeFactory.generatePublic(new RSAPublicKeySpec(modulus, BigInteger.ZERO)));
+    assertThrows(
+        InvalidKeySpecException.class,
+        () -> nativeFactory.generatePublic(new RSAPublicKeySpec(modulus.negate(), exponent)));
+    assertThrows(
+        InvalidKeySpecException.class,
+        () -> nativeFactory.generatePublic(new RSAPublicKeySpec(modulus, exponent.negate())));
+
+    final RSAPublicKey rebuilt =
+        (RSAPublicKey) nativeFactory.generatePublic(new RSAPublicKeySpec(modulus, exponent));
+    assertEquals(modulus, rebuilt.getModulus(), "Modulus");
+    assertEquals(exponent, rebuilt.getPublicExponent(), "Public Exponent");
   }
 
   @ParameterizedTest(name = "{1}")
@@ -740,6 +825,20 @@ public class EvpKeyFactoryTest {
       this.nativeSample = nativeSample;
       this.jceSample = jceSample;
     }
+  }
+
+  // True when |algorithm| is ML-KEM and the AWS-LC this build links retains no keygen seed, so ACCP
+  // can only emit the expanded-key PKCS#8 encoding. Other providers may emit the seed encoding for
+  // the same key, so cross-provider PKCS#8 byte comparisons are not meaningful in that combination.
+  // Probed rather than inferred from the FIPS build flavor, which would silently withdraw this
+  // coverage from any FIPS build whose AWS-LC does retain the seed; see
+  // TestUtil.mlKemEmitsSeedEncoding.
+  private static boolean isMlKemWithExpandedOnlyEncoding(final String algorithm) {
+    return isMlKem(algorithm) && !TestUtil.mlKemEmitsSeedEncoding();
+  }
+
+  private static boolean isMlKem(final String algorithm) {
+    return algorithm.toUpperCase().startsWith("ML-KEM");
   }
 
   // This method is used to determine whether tests should use an alternate provider for a given

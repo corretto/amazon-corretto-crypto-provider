@@ -12,19 +12,25 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.amazon.corretto.crypto.provider.AmazonCorrettoCryptoProvider;
 import com.amazon.corretto.crypto.utils.MlDsaUtils;
+import java.security.InvalidAlgorithmParameterException;
 import java.security.InvalidKeyException;
+import java.security.InvalidParameterException;
 import java.security.KeyFactory;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.PrivateKey;
 import java.security.Provider;
 import java.security.PublicKey;
+import java.security.SecureRandom;
 import java.security.Signature;
+import java.security.spec.AlgorithmParameterSpec;
+import java.security.spec.InvalidKeySpecException;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import org.bouncycastle.jcajce.spec.MLDSAParameterSpec;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledIf;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -44,10 +50,8 @@ public class MLDSATest {
   private static final Provider NATIVE_PROVIDER = AmazonCorrettoCryptoProvider.INSTANCE;
   private static final int[] MESSAGE_LENGTHS = new int[] {0, 1, 16, 32, 2047, 2048, 2049, 4100};
 
-  // TODO: remove this disablement when ACCP consumes an AWS-LC-FIPS release with ML-DSA
   public static boolean isDisabled() {
-    return AmazonCorrettoCryptoProvider.INSTANCE.isFips()
-        && !AmazonCorrettoCryptoProvider.INSTANCE.isExperimentalFips();
+    return false;
   }
 
   private static class TestParams {
@@ -166,6 +170,161 @@ public class MLDSATest {
     assertEquals("ML-DSA", keyPair.getPublic().getAlgorithm());
   }
 
+  // Encoded public key length uniquely identifies the ML-DSA parameter set.
+  private static int publicKeyLength(String paramSet) throws Exception {
+    return KeyPairGenerator.getInstance(paramSet, NATIVE_PROVIDER)
+        .generateKeyPair()
+        .getPublic()
+        .getEncoded()
+        .length;
+  }
+
+  @Test
+  public void testGenericKeyPairGeneratorDefaultsTo44() throws Exception {
+    KeyPairGenerator keyGen = KeyPairGenerator.getInstance("ML-DSA", NATIVE_PROVIDER);
+    assertEquals(
+        publicKeyLength("ML-DSA-44"), keyGen.generateKeyPair().getPublic().getEncoded().length);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"ML-DSA-44", "ML-DSA-65", "ML-DSA-87"})
+  public void testGenericKeyPairGeneratorIsParameterSetSelectable(String paramSet)
+      throws Exception {
+    TestUtil.assumeMinimumJavaVersion(11);
+    KeyPairGenerator keyGen = KeyPairGenerator.getInstance("ML-DSA", NATIVE_PROVIDER);
+    keyGen.initialize(TestUtil.namedParameterSpec(paramSet));
+    assertEquals(
+        publicKeyLength(paramSet), keyGen.generateKeyPair().getPublic().getEncoded().length);
+    // Lower-case names are accepted too, matching the JCA's case-insensitive algorithm names.
+    keyGen.initialize(TestUtil.namedParameterSpec(paramSet.toLowerCase()), new SecureRandom());
+    assertEquals(
+        publicKeyLength(paramSet), keyGen.generateKeyPair().getPublic().getEncoded().length);
+  }
+
+  @Test
+  public void testGenericKeyPairGeneratorRejectsInvalidSpecs() throws Exception {
+    TestUtil.assumeMinimumJavaVersion(11);
+    KeyPairGenerator keyGen = KeyPairGenerator.getInstance("ML-DSA", NATIVE_PROVIDER);
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () -> keyGen.initialize(TestUtil.namedParameterSpec("ML-DSA-99")));
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () -> keyGen.initialize(TestUtil.namedParameterSpec("ML-KEM-768")));
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () -> keyGen.initialize((AlgorithmParameterSpec) null));
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () -> keyGen.initialize(new AlgorithmParameterSpec() {}));
+  }
+
+  // A parameter-set-specific generator accepts a spec naming its own set and rejects any other, so
+  // it never silently produces a key of the wrong parameter set.
+  @ParameterizedTest
+  @ValueSource(strings = {"ML-DSA-44", "ML-DSA-65", "ML-DSA-87"})
+  public void testSpecificKeyPairGeneratorsRemainStrict(String paramSet) throws Exception {
+    TestUtil.assumeMinimumJavaVersion(11);
+    KeyPairGenerator keyGen = KeyPairGenerator.getInstance(paramSet, NATIVE_PROVIDER);
+    keyGen.initialize(TestUtil.namedParameterSpec(paramSet));
+    assertEquals(
+        publicKeyLength(paramSet), keyGen.generateKeyPair().getPublic().getEncoded().length);
+    for (String other : new String[] {"ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}) {
+      if (!other.equals(paramSet)) {
+        assertThrows(
+            InvalidAlgorithmParameterException.class,
+            () -> keyGen.initialize(TestUtil.namedParameterSpec(other)));
+      }
+    }
+  }
+
+  // BouncyCastle names ML-DSA parameter sets with its own MLDSAParameterSpec rather than
+  // NamedParameterSpec. Both generators accept it, and the strict services still reject a spec
+  // naming a different (or HashML-DSA) parameter set.
+  @ParameterizedTest
+  @ValueSource(strings = {"ML-DSA-44", "ML-DSA-65", "ML-DSA-87"})
+  public void testKeyPairGeneratorAcceptsBouncyCastleSpec(String paramSet) throws Exception {
+    MLDSAParameterSpec bcSpec = MLDSAParameterSpec.fromName(paramSet);
+
+    KeyPairGenerator generic = KeyPairGenerator.getInstance("ML-DSA", NATIVE_PROVIDER);
+    generic.initialize(bcSpec);
+    assertEquals(
+        publicKeyLength(paramSet), generic.generateKeyPair().getPublic().getEncoded().length);
+
+    KeyPairGenerator specific = KeyPairGenerator.getInstance(paramSet, NATIVE_PROVIDER);
+    specific.initialize(bcSpec);
+    assertEquals(
+        publicKeyLength(paramSet), specific.generateKeyPair().getPublic().getEncoded().length);
+
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () ->
+            KeyPairGenerator.getInstance("ML-DSA-65", NATIVE_PROVIDER)
+                .initialize(MLDSAParameterSpec.ml_dsa_44));
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () -> generic.initialize(MLDSAParameterSpec.ml_dsa_44_with_sha512));
+  }
+
+  // The KeyPairGenerator contract requires InvalidParameterException for an unsupported key size.
+  @ParameterizedTest
+  @ValueSource(strings = {"ML-DSA", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"})
+  public void testKeySizeInitializationRejected(String algo) throws Exception {
+    KeyPairGenerator keyGen = KeyPairGenerator.getInstance(algo, NATIVE_PROVIDER);
+    assertThrows(InvalidParameterException.class, () -> keyGen.initialize(0));
+    assertThrows(InvalidParameterException.class, () -> keyGen.initialize(-2, new SecureRandom()));
+    assertThrows(InvalidParameterException.class, () -> keyGen.initialize(2048));
+    // -1 is accepted, and the generator still produces keys.
+    keyGen.initialize(-1, new SecureRandom());
+    assertNotNull(keyGen.generateKeyPair());
+  }
+
+  // Reads getParams() reflectively and returns the NamedParameterSpec's name. On JDK 22+ it is
+  // called
+  // through the public java.security.AsymmetricKey interface, exactly as the JDK's SignatureUtil
+  // does. Older JDKs have no such interface; there the method is declared on ACCP's package-private
+  // key class, which reflection only lets this test call after setAccessible.
+  private static String paramsName(java.security.Key key) throws Exception {
+    java.lang.reflect.Method getParams;
+    try {
+      getParams = Class.forName("java.security.AsymmetricKey").getMethod("getParams");
+    } catch (ClassNotFoundException e) {
+      getParams = key.getClass().getMethod("getParams");
+      getParams.setAccessible(true);
+    }
+    Object spec = getParams.invoke(key);
+    assertNotNull(spec, "getParams() must return a NamedParameterSpec on JDK 11+");
+    assertEquals("java.security.spec.NamedParameterSpec", spec.getClass().getName());
+    return (String) spec.getClass().getMethod("getName").invoke(spec);
+  }
+
+  // jarsigner/keytool (SignatureUtil.fromSignature) derive the per-parameter-set OID from
+  // key.getParams(); without it signing fails with "Cannot derive AlgorithmIdentifier".
+  @ParameterizedTest
+  @ValueSource(strings = {"ML-DSA-44", "ML-DSA-65", "ML-DSA-87"})
+  public void testKeysReportParameterSet(String paramSet) throws Exception {
+    TestUtil.assumeMinimumJavaVersion(11);
+    KeyPair pair = KeyPairGenerator.getInstance(paramSet, NATIVE_PROVIDER).generateKeyPair();
+    assertEquals(paramSet, paramsName(pair.getPrivate()));
+    assertEquals(paramSet, paramsName(pair.getPublic()));
+
+    // Keys rebuilt through the KeyFactory report it too.
+    KeyFactory keyFactory = KeyFactory.getInstance("ML-DSA", NATIVE_PROVIDER);
+    assertEquals(
+        paramSet,
+        paramsName(
+            keyFactory.generatePrivate(new PKCS8EncodedKeySpec(pair.getPrivate().getEncoded()))));
+    assertEquals(
+        paramSet,
+        paramsName(
+            keyFactory.generatePublic(new X509EncodedKeySpec(pair.getPublic().getEncoded()))));
+
+    // So do keys from the generic generator once a parameter set is selected.
+    KeyPairGenerator generic = KeyPairGenerator.getInstance("ML-DSA", NATIVE_PROVIDER);
+    generic.initialize(TestUtil.namedParameterSpec(paramSet));
+    assertEquals(paramSet, paramsName(generic.generateKeyPair().getPrivate()));
+  }
+
   @Test
   public void testKeyFactorySelfConversion() throws Exception {
     KeyPairGenerator keyGen = KeyPairGenerator.getInstance("ML-DSA", NATIVE_PROVIDER);
@@ -180,6 +339,31 @@ public class MLDSATest {
     byte[] privateKeyEncoded = originalKeyPair.getPrivate().getEncoded();
     PrivateKey privateKey = keyFactory.generatePrivate(new PKCS8EncodedKeySpec(privateKeyEncoded));
     assertArrayEquals(privateKeyEncoded, privateKey.getEncoded());
+  }
+
+  // jtreg SeedOrExpanded: a key returned by KeyFactory.translateKey is used to sign and then
+  // re-encoded. It must survive the Signature operation rather than being released as ephemeral.
+  @Test
+  public void testTranslatedKeyRemainsUsableAfterSigning() throws Exception {
+    KeyPair bcPair =
+        KeyPairGenerator.getInstance("ML-DSA-65", TestUtil.BC_PROVIDER).generateKeyPair();
+    KeyFactory keyFactory = KeyFactory.getInstance("ML-DSA", NATIVE_PROVIDER);
+    PrivateKey translated = (PrivateKey) keyFactory.translateKey(bcPair.getPrivate());
+
+    Signature signer = Signature.getInstance("ML-DSA", NATIVE_PROVIDER);
+    for (int i = 0; i < 2; i++) {
+      signer.initSign(translated);
+      signer.update(new byte[] {1, 2, 3});
+      signer.sign();
+    }
+
+    assertNotNull(translated.getEncoded());
+    // Re-parsing ACCP's encoding yields a key that still signs.
+    PrivateKey reparsed =
+        keyFactory.generatePrivate(new PKCS8EncodedKeySpec(translated.getEncoded()));
+    signer.initSign(reparsed);
+    signer.update(new byte[] {4, 5, 6});
+    assertNotNull(signer.sign());
   }
 
   @Test
@@ -305,5 +489,147 @@ public class MLDSATest {
     extMuVerifier.initVerify(pub);
     extMuVerifier.update(mu);
     assertFalse(extMuVerifier.verify(signatureBytes));
+  }
+
+  // initialize(NamedParameterSpec) matches SUN: the generic ML-DSA generator accepts a spec
+  // selecting any parameter set; a parameter-set-specific generator rejects a spec naming another.
+  @Test
+  public void testNamedParameterSpecInitializationMatchesSun() throws Exception {
+    TestUtil.assumeMinimumJavaVersion(24);
+    AlgorithmParameterSpec mlDsa87 = TestUtil.namedParameterSpec("ML-DSA-87");
+
+    // ACCP: the generic generator selects ML-DSA-87
+    KeyPairGenerator accpGeneric = KeyPairGenerator.getInstance("ML-DSA", NATIVE_PROVIDER);
+    accpGeneric.initialize(mlDsa87);
+    KeyPair accpPair = accpGeneric.generateKeyPair();
+
+    // SUN: the generic generator selects ML-DSA-87
+    KeyPairGenerator sunGeneric = KeyPairGenerator.getInstance("ML-DSA", "SUN");
+    sunGeneric.initialize(mlDsa87);
+    KeyPair sunPair = sunGeneric.generateKeyPair();
+
+    assertEquals(sunPair.getPublic().getEncoded().length, accpPair.getPublic().getEncoded().length);
+
+    // ACCP: the ML-DSA-44 generator rejects a spec naming ML-DSA-87, and a null spec
+    KeyPairGenerator accp44 = KeyPairGenerator.getInstance("ML-DSA-44", NATIVE_PROVIDER);
+    assertThrows(InvalidAlgorithmParameterException.class, () -> accp44.initialize(mlDsa87));
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () -> accp44.initialize((AlgorithmParameterSpec) null));
+
+    // SUN: the ML-DSA-44 generator rejects a spec naming ML-DSA-87, and a null spec
+    KeyPairGenerator sun44 = KeyPairGenerator.getInstance("ML-DSA-44", "SUN");
+    assertThrows(InvalidAlgorithmParameterException.class, () -> sun44.initialize(mlDsa87));
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () -> sun44.initialize((AlgorithmParameterSpec) null));
+  }
+
+  // initialize(int) matches SUN: unsupported key sizes throw InvalidParameterException, but -1
+  // (the JDK's "keep the parameter set, use this SecureRandom"; jtreg SeedOrExpanded) is allowed.
+  @Test
+  public void testKeySizeInitializationMatchesSun() throws Exception {
+    // TODO: lift the JDK 24+ restriction once OpenJDK backports ML-DSA to its LTS releases:
+    // https://blogs.oracle.com/java/post-quantum-cryptography-in-long-term-support-jdk-releases
+    TestUtil.assumeMinimumJavaVersion(24);
+    KeyPairGenerator accpGen = KeyPairGenerator.getInstance("ML-DSA-65", NATIVE_PROVIDER);
+    KeyPairGenerator sunGen = KeyPairGenerator.getInstance("ML-DSA-65", "SUN");
+
+    // ACCP: unsupported key sizes are rejected
+    assertThrows(InvalidParameterException.class, () -> accpGen.initialize(0));
+    assertThrows(
+        InvalidParameterException.class, () -> accpGen.initialize(2048, new SecureRandom()));
+
+    // SUN: unsupported key sizes are rejected
+    assertThrows(InvalidParameterException.class, () -> sunGen.initialize(0));
+    assertThrows(
+        InvalidParameterException.class, () -> sunGen.initialize(2048, new SecureRandom()));
+
+    // ACCP: -1 is accepted and keeps the parameter set
+    accpGen.initialize(-1, new SecureRandom());
+    KeyPair accpPair = accpGen.generateKeyPair();
+
+    // SUN: -1 is accepted and keeps the parameter set
+    sunGen.initialize(-1, new SecureRandom());
+    KeyPair sunPair = sunGen.generateKeyPair();
+
+    assertEquals(sunPair.getPublic().getEncoded().length, accpPair.getPublic().getEncoded().length);
+  }
+
+  // KeyFactory null handling matches SUN: a null spec throws InvalidKeySpecException and a null
+  // key throws InvalidKeyException, never NullPointerException.
+  @Test
+  public void testKeyFactoryNullInputsMatchSun() throws Exception {
+    TestUtil.assumeMinimumJavaVersion(24);
+
+    // ACCP
+    KeyFactory accpKf = KeyFactory.getInstance("ML-DSA", NATIVE_PROVIDER);
+    assertThrows(InvalidKeySpecException.class, () -> accpKf.generatePublic(null));
+    assertThrows(InvalidKeySpecException.class, () -> accpKf.generatePrivate(null));
+    assertThrows(InvalidKeyException.class, () -> accpKf.translateKey(null));
+
+    // SUN
+    KeyFactory sunKf = KeyFactory.getInstance("ML-DSA", "SUN");
+    assertThrows(InvalidKeySpecException.class, () -> sunKf.generatePublic(null));
+    assertThrows(InvalidKeySpecException.class, () -> sunKf.generatePrivate(null));
+    assertThrows(InvalidKeyException.class, () -> sunKf.translateKey(null));
+  }
+
+  // jtreg SeedOrExpanded, compared with SUN: a key returned by KeyFactory.translateKey stays usable
+  // after the Signature that signed with it is re-initialized to verify with a different key.
+  @Test
+  public void testTranslatedKeySurvivesSignatureReinitMatchesSun() throws Exception {
+    TestUtil.assumeMinimumJavaVersion(24);
+    KeyPair bcPair =
+        KeyPairGenerator.getInstance("ML-DSA-65", TestUtil.BC_PROVIDER).generateKeyPair();
+    byte[] message = {1, 2, 3};
+
+    // ACCP: sign, verify with the same Signature, then reuse the translated key
+    PrivateKey accpKey =
+        (PrivateKey)
+            KeyFactory.getInstance("ML-DSA", NATIVE_PROVIDER).translateKey(bcPair.getPrivate());
+    Signature accpSig = Signature.getInstance("ML-DSA", NATIVE_PROVIDER);
+    accpSig.initSign(accpKey);
+    accpSig.update(message);
+    byte[] accpSignature = accpSig.sign();
+    accpSig.initVerify(bcPair.getPublic());
+    accpSig.update(message);
+    assertTrue(accpSig.verify(accpSignature));
+    assertNotNull(accpKey.getEncoded());
+
+    // SUN: sign, verify with the same Signature, then reuse the translated key
+    PrivateKey sunKey =
+        (PrivateKey) KeyFactory.getInstance("ML-DSA", "SUN").translateKey(bcPair.getPrivate());
+    Signature sunSig = Signature.getInstance("ML-DSA", "SUN");
+    sunSig.initSign(sunKey);
+    sunSig.update(message);
+    byte[] sunSignature = sunSig.sign();
+    sunSig.initVerify(bcPair.getPublic());
+    sunSig.update(message);
+    assertTrue(sunSig.verify(sunSignature));
+    assertNotNull(sunKey.getEncoded());
+  }
+
+  // getParams() matches SUN on generated keys and on a key decoded from SUN's encoding. The JDK
+  // uses it to pick the signature OID (keytool/jarsigner via SignatureUtil.fromSignature).
+  @ParameterizedTest
+  @ValueSource(strings = {"ML-DSA-44", "ML-DSA-65", "ML-DSA-87"})
+  public void testGetParamsMatchesSun(String paramSet) throws Exception {
+    TestUtil.assumeMinimumJavaVersion(24);
+
+    // ACCP
+    KeyPair accpPair = KeyPairGenerator.getInstance(paramSet, NATIVE_PROVIDER).generateKeyPair();
+
+    // SUN
+    KeyPair sunPair = KeyPairGenerator.getInstance(paramSet, "SUN").generateKeyPair();
+
+    assertEquals(paramsName(sunPair.getPublic()), paramsName(accpPair.getPublic()));
+    assertEquals(paramsName(sunPair.getPrivate()), paramsName(accpPair.getPrivate()));
+
+    // ACCP decodes SUN's public key and reports the same parameter set as SUN
+    PublicKey decoded =
+        KeyFactory.getInstance("ML-DSA", NATIVE_PROVIDER)
+            .generatePublic(new X509EncodedKeySpec(sunPair.getPublic().getEncoded()));
+    assertEquals(paramsName(sunPair.getPublic()), paramsName(decoded));
   }
 }

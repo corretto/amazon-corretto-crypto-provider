@@ -5,8 +5,10 @@ package com.amazon.corretto.crypto.provider.test;
 import static com.amazon.corretto.crypto.provider.test.TestUtil.JAVA_VERSION;
 import static com.amazon.corretto.crypto.provider.test.TestUtil.NATIVE_PROVIDER;
 import static com.amazon.corretto.crypto.provider.test.TestUtil.assertThrows;
+import static com.amazon.corretto.crypto.provider.test.TestUtil.assumeMinimumJavaVersion;
 import static com.amazon.corretto.crypto.provider.test.TestUtil.assumeMinimumVersion;
 import static com.amazon.corretto.crypto.provider.test.TestUtil.versionCompare;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -26,6 +28,7 @@ import java.security.KeyFactory;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.PrivateKey;
 import java.security.Provider;
 import java.security.PublicKey;
@@ -75,6 +78,24 @@ public final class EvpSignatureSpecificTest {
   private static final byte[] MESSAGE = new byte[513];
   private static final KeyPair RSA_PAIR;
   private static final KeyPair ECDSA_PAIR;
+
+  // Digests usable for RSASSA-PSS (message digest and MGF1 digest). The SHA3 short names retain
+  // their hyphen (e.g. "SHA3-256"), unlike the SHA2 names (e.g. "SHA-256").
+  private static final String[] PSS_DIGESTS = {
+    "SHA-1",
+    "SHA-224",
+    "SHA-256",
+    "SHA-384",
+    "SHA-512",
+    "SHA3-224",
+    "SHA3-256",
+    "SHA3-384",
+    "SHA3-512"
+  };
+
+  static String[] pssDigests() {
+    return PSS_DIGESTS;
+  }
 
   static {
     for (int x = 0; x < MESSAGE.length; x++) {
@@ -667,6 +688,11 @@ public final class EvpSignatureSpecificTest {
           || algorithm.startsWith("ML-DSA")) {
         continue;
       }
+      // SHA3 PKCS#1 v1.5 RSA signatures don't fit this test's "SHAxwith..." name pattern; they are
+      // covered separately by testRsaPkcs1Sha3.
+      if (algorithm.startsWith("SHA3-")) {
+        continue;
+      }
       String bcAlgorithm = algorithm;
       AlgorithmParameterSpec keyGenSpec = null;
       String keyGenAlgorithm = null;
@@ -730,7 +756,7 @@ public final class EvpSignatureSpecificTest {
     }
 
     // RSASSA-PSS support added in v2.0, skip PSS validation for older versions
-    if (versionCompare("2.0.0", NATIVE_PROVIDER) <= 0) {
+    if (versionCompare("2.0.0", NATIVE_PROVIDER) > 0) {
       return;
     }
 
@@ -740,10 +766,16 @@ public final class EvpSignatureSpecificTest {
     // against
     //       SuncJCE in EvpSignatureTest. enforce min key size of 2048 bits, consistent with ffSize
     // above.
-    for (int shaVersion : new int[] {1, 224, 256, 384, 512}) {
+    for (final String mdName : PSS_DIGESTS) {
       final String algorithmStr = "RSASSA-PSS";
-      final String mdName = String.format("SHA-%d", shaVersion);
-      final int mdLen = MessageDigest.getInstance(mdName).getDigestLength();
+      // SHA3 MessageDigests are unavailable before JDK 9; skip those digests on older JDKs.
+      final MessageDigest md;
+      try {
+        md = MessageDigest.getInstance(mdName);
+      } catch (final NoSuchAlgorithmException e) {
+        continue;
+      }
+      final int mdLen = md.getDigestLength();
       final int keySize = mdLen * 8 < 2048 ? 2048 : mdLen * 8;
       final KeyPairGenerator kg = KeyPairGenerator.getInstance("RSA", NATIVE_PROVIDER);
       kg.initialize(keySize);
@@ -755,7 +787,7 @@ public final class EvpSignatureSpecificTest {
       nativeSig.setParameter(pssParams);
       bcSig.setParameter(pssParams);
 
-      simpleCorrectnessSignVerify(algorithmStr, pair, bcSig, nativeSig);
+      simpleCorrectnessSignVerify(algorithmStr + "/" + mdName, pair, bcSig, nativeSig);
     }
   }
 
@@ -780,6 +812,85 @@ public final class EvpSignatureSpecificTest {
       assertTrue(nativeSig.verify(signature), "BC->Native: " + algorithm);
     } catch (SignatureException ex) {
       throw new AssertionError(algorithm, ex);
+    }
+  }
+
+  /**
+   * ACCP allows the RSASSA-PSS message digest and MGF1 digest to differ. For each supported message
+   * digest, exercise every MGF1 digest pairing (including the matching-digest cases) and
+   * cross-verify against SunRsaSign, which, like ACCP, permits them to differ. BouncyCastle
+   * requires them to match, so it is not used here; the matching-digest cases are also
+   * cross-verified against BouncyCastle in {@link #simpleCorrectnessSHAAlgorithms()}.
+   *
+   * <p>SunRsaSign only gained SHA3 support for RSASSA-PSS in JDK 17, so this test is gated on that.
+   * ACCP's own SHA3 PSS support is still covered on older JDKs by the BouncyCastle loop in {@link
+   * #simpleCorrectnessSHAAlgorithms()}.
+   */
+  @ParameterizedTest
+  @MethodSource("pssDigests")
+  public void testRsaPssMixedMgf1Digest(final String digest) throws Throwable {
+    assumeMinimumVersion("2.0.0", NATIVE_PROVIDER);
+    assumeMinimumJavaVersion(17); // SunRsaSign supports SHA3 RSASSA-PSS only on JDK 17+
+    final int mdLen = MessageDigest.getInstance(digest).getDigestLength();
+    final int keySize = mdLen * 8 < 2048 ? 2048 : mdLen * 8;
+    final KeyPairGenerator kg = KeyPairGenerator.getInstance("RSA", NATIVE_PROVIDER);
+    kg.initialize(keySize);
+    final KeyPair pair = kg.generateKeyPair();
+    final Signature sunSig = Signature.getInstance("RSASSA-PSS", "SunRsaSign");
+
+    for (final String mgfDigest : PSS_DIGESTS) {
+      final PSSParameterSpec spec =
+          new PSSParameterSpec(digest, "MGF1", new MGF1ParameterSpec(mgfDigest), mdLen, 1);
+      sunSig.setParameter(spec);
+      final Signature nativeSig = Signature.getInstance("RSASSA-PSS", NATIVE_PROVIDER);
+      nativeSig.setParameter(spec);
+      simpleCorrectnessSignVerify(
+          "RSASSA-PSS/" + digest + "+MGF1-" + mgfDigest, pair, sunSig, nativeSig);
+    }
+  }
+
+  // PKCS#1 v1.5 RSA signature algorithms using the SHA3 family. The JCA algorithm names retain the
+  // hyphen (e.g. "SHA3-256withRSA").
+  static String[] sha3RsaAlgorithms() {
+    return new String[] {
+      "SHA3-224withRSA", "SHA3-256withRSA", "SHA3-384withRSA", "SHA3-512withRSA"
+    };
+  }
+
+  /**
+   * ACCP supports PKCS#1 v1.5 RSA signatures with the SHA3 family. Round-trip within ACCP and
+   * cross-verify against BouncyCastle and SunRsaSign in both directions.
+   *
+   * <p>SunRsaSign only gained SHA3 support in JDK 17, so its cross-check is gated on that;
+   * BouncyCastle supports it regardless and exercises ACCP's signatures on all JDKs.
+   */
+  @ParameterizedTest
+  @MethodSource("sha3RsaAlgorithms")
+  public void testRsaPkcs1Sha3(final String algorithm) throws Throwable {
+    final KeyPairGenerator kg = KeyPairGenerator.getInstance("RSA", NATIVE_PROVIDER);
+    kg.initialize(2048);
+    final KeyPair pair = kg.generateKeyPair();
+
+    // ACCP sign -> ACCP verify.
+    final Signature signer = Signature.getInstance(algorithm, NATIVE_PROVIDER);
+    signer.initSign(pair.getPrivate());
+    signer.update(MESSAGE);
+    final byte[] signature = signer.sign();
+    final Signature verifier = Signature.getInstance(algorithm, NATIVE_PROVIDER);
+    verifier.initVerify(pair.getPublic());
+    verifier.update(MESSAGE);
+    assertTrue(verifier.verify(signature), "ACCP->ACCP: " + algorithm);
+
+    // Cross-verify against BouncyCastle in both directions.
+    final Signature bcSig = Signature.getInstance(algorithm, TestUtil.BC_PROVIDER);
+    final Signature nativeSig = Signature.getInstance(algorithm, NATIVE_PROVIDER);
+    simpleCorrectnessSignVerify(algorithm, pair, bcSig, nativeSig);
+
+    // Cross-verify against SunRsaSign in both directions when available (JDK 17+).
+    if (JAVA_VERSION >= 17) {
+      final Signature sunSig = Signature.getInstance(algorithm, "SunRsaSign");
+      final Signature nativeSig2 = Signature.getInstance(algorithm, NATIVE_PROVIDER);
+      simpleCorrectnessSignVerify(algorithm, pair, sunSig, nativeSig2);
     }
   }
 
@@ -949,6 +1060,84 @@ public final class EvpSignatureSpecificTest {
     verifier.initVerify(accpPub);
     verifier.update(MESSAGE);
     assertTrue(verifier.verify(signature));
+  }
+
+  /**
+   * SunRsaSign signs with PKCS#1 padding when handed a key carrying OID id-RSASSA-PSS, so ACCP's
+   * SHA*withRSA has to accept such a key as well. AWS-LC types the parsed key EVP_PKEY_RSA_PSS and
+   * refuses every padding mode but PSS on it, so the signature path has to retype the key.
+   */
+  @Test
+  public void testRsassaPssOidKeySignsPkcs1() throws Exception {
+    final KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSASSA-PSS");
+    kpg.initialize(2048);
+    final KeyPair pssKeyPair = kpg.generateKeyPair();
+
+    final KeyFactory accpKf = KeyFactory.getInstance("RSA", NATIVE_PROVIDER);
+    final PrivateKey accpPriv =
+        accpKf.generatePrivate(
+            new java.security.spec.PKCS8EncodedKeySpec(pssKeyPair.getPrivate().getEncoded()));
+    final PublicKey accpPub =
+        accpKf.generatePublic(
+            new java.security.spec.X509EncodedKeySpec(pssKeyPair.getPublic().getEncoded()));
+
+    final Signature signer = Signature.getInstance("SHA256withRSA", NATIVE_PROVIDER);
+    signer.initSign(accpPriv);
+    signer.update(MESSAGE);
+    final byte[] signature = signer.sign();
+
+    final Signature verifier = Signature.getInstance("SHA256withRSA", NATIVE_PROVIDER);
+    verifier.initVerify(accpPub);
+    verifier.update(MESSAGE);
+    assertTrue(verifier.verify(signature));
+
+    final Signature sunVerifier = Signature.getInstance("SHA256withRSA", "SunRsaSign");
+    sunVerifier.initVerify(pssKeyPair.getPublic());
+    sunVerifier.update(MESSAGE);
+    assertTrue(sunVerifier.verify(signature));
+
+    // The reverse direction: a PKCS#1 signature from SunRsaSign over the same key material
+    final Signature sunSigner = Signature.getInstance("SHA256withRSA", "SunRsaSign");
+    sunSigner.initSign(pssKeyPair.getPrivate());
+    sunSigner.update(MESSAGE);
+    final byte[] sunSignature = sunSigner.sign();
+
+    verifier.initVerify(accpPub);
+    verifier.update(MESSAGE);
+    assertTrue(verifier.verify(sunSignature));
+  }
+
+  /**
+   * SunJCE encrypts with a key carrying OID id-RSASSA-PSS, so ACCP's RSA Cipher has to accept one
+   * too. Same AWS-LC padding restriction as {@link #testRsassaPssOidKeySignsPkcs1()}.
+   */
+  @Test
+  public void testRsassaPssOidKeyPkcs1Cipher() throws Exception {
+    final KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSASSA-PSS");
+    kpg.initialize(2048);
+    final KeyPair pssKeyPair = kpg.generateKeyPair();
+
+    final KeyFactory accpKf = KeyFactory.getInstance("RSA", NATIVE_PROVIDER);
+    final PrivateKey accpPriv =
+        accpKf.generatePrivate(
+            new java.security.spec.PKCS8EncodedKeySpec(pssKeyPair.getPrivate().getEncoded()));
+    final PublicKey accpPub =
+        accpKf.generatePublic(
+            new java.security.spec.X509EncodedKeySpec(pssKeyPair.getPublic().getEncoded()));
+
+    final byte[] plaintext = "RSASSA-PSS OID key".getBytes(StandardCharsets.UTF_8);
+
+    final Cipher accpEncrypt = Cipher.getInstance("RSA/ECB/PKCS1Padding", NATIVE_PROVIDER);
+    accpEncrypt.init(Cipher.ENCRYPT_MODE, accpPub);
+    final byte[] ciphertext = accpEncrypt.doFinal(plaintext);
+
+    final Cipher accpDecrypt = Cipher.getInstance("RSA/ECB/PKCS1Padding", NATIVE_PROVIDER);
+    accpDecrypt.init(Cipher.DECRYPT_MODE, accpPriv);
+    assertArrayEquals(plaintext, accpDecrypt.doFinal(ciphertext));
+
+    final Cipher sunDecrypt = Cipher.getInstance("RSA/ECB/PKCS1Padding", "SunJCE");
+    sunDecrypt.init(Cipher.DECRYPT_MODE, pssKeyPair.getPrivate());
+    assertArrayEquals(plaintext, sunDecrypt.doFinal(ciphertext));
   }
 
   @SuppressWarnings("serial")

@@ -7,6 +7,7 @@
 #include "env.h"
 #include "util.h"
 #include <openssl/bn.h>
+#include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/x509.h>
 
@@ -14,6 +15,24 @@
 // Unlike util.h, this is intended to capture high-level logic with more internal dependencies.
 
 namespace AmazonCorrettoCryptoProvider {
+
+// Scope guard for discarding errors queued by an operation whose failure is expected and handled,
+// such as a d2i_* call that a fallover decoder retries. Prefer this over a bare ERR_clear_error():
+// it only discards what was queued inside the guarded scope (leaving anything queued earlier for
+// the caller to see), and it runs even when the guarded scope exits by throwing.
+//
+// Errors queued inside the scope remain visible until the guard goes out of scope, so throw_openssl
+// still reports them. Note that ERR_set_mark is a no-op on an empty queue, in which case
+// ERR_pop_to_mark clears the whole queue -- which is the desired behavior there anyway.
+class ErrorQueueMark {
+public:
+    ErrorQueueMark() { ERR_set_mark(); }
+    ~ErrorQueueMark() { ERR_pop_to_mark(); }
+
+private:
+    ErrorQueueMark(const ErrorQueueMark&) DELETE_IMPLICIT;
+    ErrorQueueMark& operator=(const ErrorQueueMark&) DELETE_IMPLICIT;
+};
 
 // This class should generally not be used for new development
 // as it has been replaced by the *_auto classes in auto_free.h
@@ -94,6 +113,12 @@ static bool inline BN_null_or_zero(const BIGNUM* bn) { return nullptr == bn || B
 // EVP_PKEY_RSA_PSS instead of EVP_PKEY_RSA.
 static inline bool isRsaKeyType(int keyType) { return keyType == EVP_PKEY_RSA || keyType == EVP_PKEY_RSA_PSS; }
 
+// Returns a new EVP_PKEY of type EVP_PKEY_RSA over |key|'s RSA key material, or nullptr when |key|
+// is not an EVP_PKEY_RSA_PSS key. AWS-LC rejects every padding mode but PSS on an EVP_PKEY_RSA_PSS
+// key, whereas the JDK's providers sign and encrypt with PKCS#1 and OAEP over a key carrying OID
+// id-RSASSA-PSS, so non-PSS operations run against the retyped key instead.
+EVP_PKEY* rsaPssKeyAsRsa(EVP_PKEY* key);
+
 class raii_cipher_ctx {
 private:
     EVP_CIPHER_CTX* m_ctx;
@@ -151,7 +176,6 @@ const EVP_MD* digestFromJstring(raii_env& env, jstring digestName);
 
 RSA* new_private_RSA_key_with_no_e(BIGNUM const* n, BIGNUM const* d);
 
-#if !defined(FIPS_BUILD) || defined(EXPERIMENTAL_FIPS_BUILD)
 // Expands ML-DSA |key|, allocates appropriately sized buffer to |*out|, writes the PKCS8-encoded expanded key to
 // |*out|, and returns the size of |*out| on success and throws an unchecked exception on failure. The caller takes
 // ownership of |*out|.
@@ -159,9 +183,10 @@ size_t encodeExpandedMLDSAPrivateKey(const EVP_PKEY* key, uint8_t** out);
 
 // Expands ML-KEM |key|, allocates appropriately sized buffer to |*out|, writes the PKCS8-encoded expanded key to
 // |*out|, and returns the size of |*out| on success and throws an unchecked exception on failure. The caller takes
-// ownership of |*out|.
+// ownership of |*out|. MlKemUtils.expandPrivateKey needs the expandedKey CHOICE specifically, which
+// i2d_PrivateKey does not give where the key retains its keygen seed.
+// TODO [AWS-LC-FIPS 5.0]: revisit once the FIPS module retains the ML-KEM keygen seed.
 size_t encodeExpandedMLKEMPrivateKey(const EVP_PKEY* key, uint8_t** out);
-#endif
 
 // Formats an EC private key with redundant curve identifier confromant to RFC
 // 5915, similar to BouncyCastle's encoding format. Allocates appropriately

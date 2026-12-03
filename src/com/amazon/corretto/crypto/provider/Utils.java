@@ -74,8 +74,13 @@ final class Utils {
     if (jceName == null) {
       return null;
     }
+    final String upper = jceName.toUpperCase();
+    // SHA3 short names in AWS-LC retain their hyphen (e.g. "SHA3-256"), so don't strip it.
+    if (upper.startsWith("SHA3-")) {
+      return upper;
+    }
     // e.g. "SHA-512/256" => "SHA512-256"
-    return jceName.replace("-", "").replace("/", "-").toUpperCase();
+    return upper.replace("-", "").replace("/", "-");
   }
 
   /**
@@ -128,7 +133,8 @@ final class Utils {
 
       // This will also allow getNativeBufferOffset to fully determine whether the buffers overlap
       // in native code, by factoring the limit() into the buffer capacity.
-      return getNativeBufferOffset(inputBuffer.slice(), outputBuffer.slice()) <= Integer.MAX_VALUE;
+      final long offset = getNativeBufferOffset(inputBuffer.slice(), outputBuffer.slice());
+      return offset > 0 && offset <= Integer.MAX_VALUE;
     }
 
     // At this point we'll need to check array() and arrayOffset(), but to do this we need both to
@@ -632,11 +638,14 @@ final class Utils {
 
     if (javaVersion == 17 || javaVersion >= 21) {
       try {
-        // Check KEM availability for both Java 17 and 21+
+        // ML-KEM plugs into the JDK's KEM API (backported to some JDK 17 builds, GA in JDK 21+).
+        // Probe the JDK's own KEM classes rather than ACCP's bundled MlKemSpi: the
+        // always-Multi-Release
+        // JAR ships MlKemSpi unconditionally, so its presence says nothing about runtime KEM
+        // support,
+        // and loading it on a non-KEM runtime would raise NoClassDefFoundError (it extends KEMSpi).
         Class.forName("javax.crypto.KEM");
-
-        // Check ACCP implementation was compiled for both versions
-        Class.forName("com.amazon.corretto.crypto.provider.MlKemSpi");
+        Class.forName("javax.crypto.KEMSpi");
         return true;
       } catch (ClassNotFoundException e) {
         return false;
