@@ -1118,18 +1118,42 @@ public class RsaCipherTest {
     // Verify no release of data even on bad padding
     if (!NO_PADDING.equals(padding)) {
       final byte[] result = new byte[ciphertext.length]; // Full size
-      ciphertext[3] ^= 0x13; // Just twiddle some bits
+      // Twiddling a ciphertext bit leaves the decryption a random value, which v1.5
+      // unpadding accepts often enough to be seen across a CI matrix, so search for a
+      // twiddle it rejects before asserting that the rejection released nothing.
+      final byte[] badCiphertext = findRejectedCiphertext(decrypt, ciphertext);
       assertThrows(
           BadPaddingException.class,
-          () -> decrypt.doFinal(ciphertext, 0, ciphertext.length, result, 0));
-      assertArrayEquals(new byte[ciphertext.length], result);
+          () -> decrypt.doFinal(badCiphertext, 0, badCiphertext.length, result, 0));
+      assertArrayEquals(new byte[badCiphertext.length], result);
 
       Arrays.fill(result, (byte) 0);
-      ByteBuffer ciphertextBuff = ByteBuffer.wrap(ciphertext);
+      ByteBuffer ciphertextBuff = ByteBuffer.wrap(badCiphertext);
       ByteBuffer resultBuff = ByteBuffer.wrap(result);
       assertThrows(BadPaddingException.class, () -> decrypt.doFinal(ciphertextBuff, resultBuff));
-      assertArrayEquals(new byte[ciphertext.length], result);
+      assertArrayEquals(new byte[badCiphertext.length], result);
     }
+  }
+
+  /**
+   * Returns a one-byte corruption of {@code ciphertext} that {@code decrypt} rejects with {@link
+   * BadPaddingException}. Padding checks are a property of the decrypted value, so whether any
+   * single corruption is caught is a matter of chance; trying several makes the caller's assertion
+   * deterministic.
+   */
+  private static byte[] findRejectedCiphertext(final Cipher decrypt, final byte[] ciphertext)
+      throws GeneralSecurityException {
+    final byte[] scratch = new byte[ciphertext.length];
+    for (int twiddle = 1; twiddle < 256; twiddle++) {
+      final byte[] candidate = ciphertext.clone();
+      candidate[3] ^= (byte) twiddle;
+      try {
+        decrypt.doFinal(candidate, 0, candidate.length, scratch, 0);
+      } catch (final BadPaddingException expected) {
+        return candidate;
+      }
+    }
+    throw new AssertionError("No corruption of the ciphertext was rejected");
   }
 
   private static int getPaddingSize(final String padding, final OAEPParameterSpec oaep) {
