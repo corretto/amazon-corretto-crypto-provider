@@ -170,6 +170,21 @@ what lets the JCA fail over to another provider; a caller that named ACCP explic
 (`KeyPairGenerator.getInstance("ML-KEM-768", accp)`) sees the exception instead, since the JCA has no
 other provider to try.
 
+A PKCS#8 ML-KEM private key carries one of the three formats in
+[RFC 9935 Section 6](https://datatracker.ietf.org/doc/html/rfc9935#section-6). ACCP imports the
+`seed` and `expandedKey` formats in every build. It rejects the `both` format with
+`InvalidKeySpecException`, because no AWS-LC version ACCP pins decodes that one.
+
+This matters because `both` is what BouncyCastle's `getEncoded()` returns by default. Ask a
+BouncyCastle key for one of the other two formats before importing it:
+
+```java
+MLKEMPrivateKey bcPriv = (MLKEMPrivateKey) bcKeyPair.getPrivate();
+byte[] pkcs8 = bcPriv.getPrivateKey(false).getEncoded(); // expandedKey; true gives seed
+PrivateKey accpPriv =
+    KeyFactory.getInstance("ML-KEM-768", accp).generatePrivate(new PKCS8EncodedKeySpec(pkcs8));
+```
+
 # Notes on ACCP-FIPS
 ACCP-FIPS is a variation of ACCP which uses AWS-LC-FIPS 4.x as its cryptographic module. This version of AWS-LC-FIPS has FIPS certificates [5595](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5595) (dynamic) and [5596](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5596) (static).
 
