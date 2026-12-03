@@ -786,18 +786,17 @@ public class MlKemTest {
         keyFactory, paramSet + " trailing byte", Arrays.copyOf(valid, valid.length + 1));
 
     // Trailing garbage after the CHOICE but still inside the privateKey OCTET STRING. ACCP's parser
-    // rejects this, which is deliberately stricter than kem_priv_decode: that function extracts the
-    // CHOICE and never looks at what follows it, in every AWS-LC version. Ignoring the bytes would
-    // let unbounded caller-controlled data ride along inside an encoding ACCP declares well-formed,
-    // and would make two distinct DER encodings decode to the same key so that getEncoded() no
-    // longer round-trips. Nothing any AWS-LC encoder emits has such trailing bytes, so the extra
-    // strictness cannot refuse a key the library itself produced.
+    // rejects this. Ignoring the bytes would let unbounded caller-controlled data ride along inside
+    // an encoding ACCP declares well-formed, and would make two distinct DER encodings decode to
+    // the same key so that getEncoded() no longer round-trips. Nothing any ML-KEM encoder emits has
+    // such trailing bytes, so the strictness cannot refuse a key the library itself produced.
     //
     // As with the constructed [1] publicKey above, though, ACCP's parser only gets to answer when
     // the linked AWS-LC has no ML-KEM priv_decode of its own; where it has one, d2i_PrivateKey
-    // accepts the encoding first and the fallover never sees it. v5.0.0's trailing-data check does
-    // not reach inside the privateKey OCTET STRING, so unlike the constructed [1] above this input
-    // is ignored by every AWS-LC that decodes ML-KEM at all.
+    // answers first and the fallover never sees the input. Which answer that is belongs to the
+    // version: the pinned decoders extract the CHOICE and never look at what follows it, while
+    // mainline rejects the trailing bytes as ACCP's parser does. Hence
+    // assertMalformedFieldNotAbsorbed.
     byte[] choice = ASN1OctetString.getInstance(privateKey).getOctets();
     assertMalformedFieldNotAbsorbed(
         keyFactory,

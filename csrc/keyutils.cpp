@@ -250,12 +250,14 @@ static bool skipOptionalField(CBS* cbs, unsigned tag)
 // pins for non-FIPS and experimental-FIPS builds, which spells the optional-field tags differently.
 // Do not relax these checks to match v1.72.0.
 //
-// Two deliberate departures from AWS-LC: the "both" CHOICE is rejected, since this parser is
+// Three deliberate departures from AWS-LC. The "both" CHOICE is rejected, since this parser is
 // deleted once AWS-LC-FIPS decodes ML-KEM itself and accepting the CHOICE here would withdraw
-// support on that bump; and trailing bytes after the CHOICE inside the privateKey OCTET STRING are
-// rejected, where kem_priv_decode ignores them. Ignoring them would let caller-controlled data ride
-// along inside an encoding the provider calls well-formed, and would stop getEncoded()
-// round-tripping.
+// support on that bump. Trailing bytes after the CHOICE inside the privateKey OCTET STRING are
+// rejected, where the pinned kem_priv_decode ignores them; ignoring them would let
+// caller-controlled data ride along inside an encoding the provider calls well-formed, and would
+// stop getEncoded() round-tripping. An expandedKey is accepted on its length alone, where mainline
+// also runs the FIPS 203 Section 7.3 hash check and a pairwise consistency test on it; every pinned
+// version decodes that CHOICE in kem_priv_decode, so no build reaches this parser for it.
 //
 // Neither this grammar nor v1.72.0's contains the other, so the flavors are not strictly ordered.
 // That is safe because of the fallover structure in der2EvpPrivateKey: outside regular FIPS a key is
