@@ -11,7 +11,6 @@ import static org.junit.jupiter.api.Assumptions.abort;
 import com.amazon.corretto.crypto.provider.AmazonCorrettoCryptoProvider;
 import com.amazon.corretto.crypto.provider.test.TestResultLogger;
 import java.net.ConnectException;
-import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.security.Security;
 import java.security.cert.CertificateException;
@@ -156,10 +155,13 @@ public class ExternalHTTPSIntegrationTest {
       assertTrue(
           connection.getResponseCode() > 0,
           "Retrieved non-sensical response code: " + connection.getResponseCode());
-    } catch (ConnectException | SocketTimeoutException e) {
-      // Reaching a third-party host is this test's precondition, not the property it
-      // checks, so a transport-level failure says nothing about ACCP either way. Report
-      // it as a skip so an outage cannot read as either a pass or a regression.
+    } catch (ConnectException e) {
+      // badssl.com is a third party with no availability commitment to us, and its
+      // outages fail cases across the matrix at once. Skip the case it took down, while
+      // a host we do depend on still fails, so a CI fleet with no egress stays red.
+      if (!urlStr.contains("badssl.com")) {
+        throw e;
+      }
       abort("Could not reach " + urlStr + ": " + e);
     } finally {
       try {
