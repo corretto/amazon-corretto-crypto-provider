@@ -10,14 +10,31 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.amazon.corretto.crypto.provider.HpkePrivateKey;
+import com.amazon.corretto.crypto.provider.HpkePublicKey;
 import com.amazon.corretto.crypto.provider.HpkeSpec;
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.KeyPair;
 import java.util.Spliterator;
 import java.util.Spliterators;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+import org.bouncycastle.crypto.AsymmetricCipherKeyPair;
+import org.bouncycastle.crypto.SecretWithEncapsulation;
+import org.bouncycastle.crypto.generators.HKDFBytesGenerator;
+import org.bouncycastle.crypto.generators.MLKEMKeyPairGenerator;
+import org.bouncycastle.crypto.kems.MLKEMExtractor;
+import org.bouncycastle.crypto.kems.MLKEMGenerator;
+import org.bouncycastle.crypto.params.HKDFParameters;
+import org.bouncycastle.crypto.params.MLKEMKeyGenerationParameters;
+import org.bouncycastle.crypto.params.MLKEMParameters;
+import org.bouncycastle.crypto.params.MLKEMPrivateKeyParameters;
+import org.bouncycastle.crypto.params.MLKEMPublicKeyParameters;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -25,6 +42,7 @@ import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /**
@@ -35,6 +53,11 @@ import org.junit.jupiter.params.provider.MethodSource;
  *
  * <p>{@link NativeTestHooks#hpkeSealWithSeedForTesting} supplies deterministic encapsulation. A
  * public Cipher opens all ten ciphertexts on one context to check sequence numbering.
+ *
+ * <p>It also checks ACCP against BouncyCastle in both directions. BouncyCastle's own HPKE has no
+ * ML-KEM, so {@link BcReference} builds the RFC 9180 base-mode key schedule from BouncyCastle's
+ * ML-KEM, HKDF and AES-GCM. It is first checked against the draft vectors, so the interoperability
+ * tests rest on a verified reference. ACCP is never used on the BouncyCastle side.
  */
 @ExtendWith(TestResultLogger.class)
 @Execution(ExecutionMode.CONCURRENT)
@@ -282,5 +305,313 @@ public class HpkeKatTest {
     // A failed Open keeps the sequence number but clears buffered input and AAD.
     recipient.updateAAD(WYCHEPROOF_AAD);
     assertArrayEquals(WYCHEPROOF_PLAINTEXT, recipient.doFinal(ciphertext));
+  }
+
+  private static final byte[][] DIFFERENTIAL_INFOS = {
+    new byte[0],
+    "x".getBytes(StandardCharsets.US_ASCII),
+    "an info string that binds some application context".getBytes(StandardCharsets.US_ASCII)
+  };
+
+  /** Plaintext sizes around the AES block size, and a multi-block message. */
+  private static final int[] DIFFERENTIAL_SIZES = {0, 1, 15, 16, 17, 255, 4096};
+
+  /** A public key and the private seed it belongs to, as raw bytes. */
+  private static final class RawKeyPair {
+    final byte[] publicKey;
+    final byte[] seed;
+
+    RawKeyPair(final byte[] publicKey, final byte[] seed) {
+      this.publicKey = publicKey;
+      this.seed = seed;
+    }
+  }
+
+  /**
+   * Checks the reference against the draft vectors without involving ACCP, so that a mistake in it
+   * cannot hide behind a matching mistake in ACCP.
+   */
+  @ParameterizedTest(name = "{1}")
+  @MethodSource("vectors")
+  public void bcReferenceMatchesDraftVectors(final Vector v, final String name) throws Exception {
+    final BcReference bc = new BcReference(v.suite);
+    assertArrayEquals(v.pkRm, bc.publicKeyFromSeed(v.skRm));
+    final BcReference.Setup sender = bc.setupSender(v.pkRm, v.info, v.ikmE);
+    assertArrayEquals(v.enc, sender.enc);
+    final BcReference.Context recipient = bc.setupRecipient(v.skRm, v.enc, v.info);
+    for (int i = 0; i < ENCRYPTIONS; i++) {
+      assertArrayEquals(v.ct[i], sender.context.seal(v.aad[i], v.pt[i]), "seal " + i);
+      assertArrayEquals(v.pt[i], recipient.open(v.aad[i], v.ct[i]), "open " + i);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(HpkeTestSuite.class)
+  public void interoperatesWithBcUsingAccpKeys(final HpkeTestSuite suite) throws Exception {
+    suite.assumeAvailable();
+    final KeyPair keyPair = suite.generateKeyPair();
+    final RawKeyPair raw =
+        new RawKeyPair(keyPair.getPublic().getEncoded(), keyPair.getPrivate().getEncoded());
+    for (final byte[] info : DIFFERENTIAL_INFOS) {
+      exchangeWithBc(suite, raw, info, 2 * DIFFERENTIAL_SIZES.length);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(HpkeTestSuite.class)
+  public void interoperatesWithBcUsingBcKeys(final HpkeTestSuite suite) throws Exception {
+    suite.assumeAvailable();
+    final RawKeyPair raw = new BcReference(suite).generateKeyPair();
+    for (final byte[] info : DIFFERENTIAL_INFOS) {
+      exchangeWithBc(suite, raw, info, 2 * DIFFERENTIAL_SIZES.length);
+    }
+  }
+
+  /** The nonce is the base nonce XOR the sequence number, so cross the first byte's carry. */
+  @ParameterizedTest
+  @EnumSource(HpkeTestSuite.class)
+  public void interoperatesWithBcAcrossSequenceByteBoundary(final HpkeTestSuite suite)
+      throws Exception {
+    suite.assumeAvailable();
+    exchangeWithBc(suite, new BcReference(suite).generateKeyPair(), DIFFERENTIAL_INFOS[1], 300);
+  }
+
+  @ParameterizedTest
+  @EnumSource(HpkeTestSuite.class)
+  public void bcSealedMessagesOpenInOrderOnly(final HpkeTestSuite suite) throws Exception {
+    suite.assumeAvailable();
+    final BcReference bc = new BcReference(suite);
+    final RawKeyPair raw = bc.generateKeyPair();
+    final BcReference.Setup sender = bc.setupSender(raw.publicKey, new byte[0], null);
+    final byte[] first = "first".getBytes(StandardCharsets.US_ASCII);
+    final byte[] second = "second".getBytes(StandardCharsets.US_ASCII);
+    final byte[] firstCt = sender.context.seal(new byte[0], first);
+    final byte[] secondCt = sender.context.seal(new byte[0], second);
+    final Cipher recipient = HpkeTestSuite.cipher();
+    recipient.init(
+        Cipher.DECRYPT_MODE,
+        HpkePrivateKey.fromEncoded(suite.namedSpec(), raw.seed),
+        suite.spec().withEncapsulation(sender.enc));
+    // A failed open leaves the sequence number alone, so the right order still works afterwards.
+    assertThrows(AEADBadTagException.class, () -> recipient.doFinal(secondCt));
+    assertArrayEquals(first, recipient.doFinal(firstCt));
+    assertArrayEquals(second, recipient.doFinal(secondCt));
+  }
+
+  /**
+   * Seals {@code count} messages from ACCP to BouncyCastle and from BouncyCastle to ACCP on fresh
+   * contexts, with every message at its own sequence number, and checks that each opens.
+   */
+  private static void exchangeWithBc(
+      final HpkeTestSuite suite, final RawKeyPair raw, final byte[] info, final int count)
+      throws Exception {
+    final BcReference bc = new BcReference(suite);
+    final HpkePublicKey accpPublic = HpkePublicKey.fromEncoded(suite.namedSpec(), raw.publicKey);
+    final HpkePrivateKey accpPrivate = HpkePrivateKey.fromEncoded(suite.namedSpec(), raw.seed);
+    assertArrayEquals(raw.publicKey, accpPrivate.getPublicKey().getEncoded());
+    assertArrayEquals(raw.publicKey, bc.publicKeyFromSeed(raw.seed));
+    final HpkeSpec spec = info.length == 0 ? suite.spec() : suite.spec().withInfo(info);
+
+    // ACCP seals and BouncyCastle opens.
+    final Cipher accpSender = HpkeTestSuite.cipher();
+    accpSender.init(Cipher.ENCRYPT_MODE, accpPublic, spec);
+    final BcReference.Context bcRecipient = bc.setupRecipient(raw.seed, accpSender.getIV(), info);
+    for (int i = 0; i < count; i++) {
+      final byte[] aad = TestUtil.getRandomBytes(differentialAadLength(i));
+      final byte[] plaintext = TestUtil.getRandomBytes(differentialSize(i));
+      if (aad.length != 0) {
+        accpSender.updateAAD(aad);
+      }
+      final byte[] ciphertext = accpSender.doFinal(plaintext);
+      assertArrayEquals(plaintext, bcRecipient.open(aad, ciphertext), "BouncyCastle opens " + i);
+    }
+
+    // BouncyCastle seals and ACCP opens.
+    final BcReference.Setup bcSender = bc.setupSender(raw.publicKey, info, null);
+    final Cipher accpRecipient = HpkeTestSuite.cipher();
+    accpRecipient.init(Cipher.DECRYPT_MODE, accpPrivate, spec.withEncapsulation(bcSender.enc));
+    for (int i = 0; i < count; i++) {
+      final byte[] aad = TestUtil.getRandomBytes(differentialAadLength(i));
+      final byte[] plaintext = TestUtil.getRandomBytes(differentialSize(i));
+      final byte[] ciphertext = bcSender.context.seal(aad, plaintext);
+      if (aad.length != 0) {
+        accpRecipient.updateAAD(aad);
+      }
+      assertArrayEquals(plaintext, accpRecipient.doFinal(ciphertext), "ACCP opens " + i);
+    }
+  }
+
+  private static int differentialSize(final int message) {
+    return DIFFERENTIAL_SIZES[message % DIFFERENTIAL_SIZES.length];
+  }
+
+  /** Empty, one byte, and a longer AAD in turn. */
+  private static int differentialAadLength(final int message) {
+    return new int[] {0, 1, 29}[message % 3];
+  }
+
+  /**
+   * RFC 9180 base mode for the curated ML-KEM suites, built only from BouncyCastle: ML-KEM for the
+   * KEM, HKDF for the key schedule and AES-GCM for the AEAD. Per draft-ietf-hpke-pq, the ML-KEM
+   * shared secret feeds the key schedule directly. It uses neither ACCP nor AWS-LC, so agreement
+   * with ACCP is agreement between independent implementations.
+   *
+   * <p>AES-GCM is requested from {@link TestUtil#BC_PROVIDER} by name. Asking for the algorithm
+   * alone could return ACCP, which would make ACCP the reference for itself.
+   */
+  private static final class BcReference {
+    private static final int NONCE_LENGTH = 12;
+    private static final byte[] VERSION = ascii("HPKE-v1");
+
+    private final MLKEMParameters kem;
+    private final String hash;
+    private final int keyLength;
+    private final byte[] suiteId;
+
+    BcReference(final HpkeTestSuite suite) {
+      kem =
+          suite.kemId == HpkeSpec.KEM_ML_KEM_768
+              ? MLKEMParameters.ml_kem_768
+              : MLKEMParameters.ml_kem_1024;
+      hash = suite.kdfId == HpkeSpec.KDF_HKDF_SHA256 ? "SHA256" : "SHA384";
+      keyLength = suite.aeadId == HpkeSpec.AEAD_AES_128_GCM ? 16 : 32;
+      suiteId =
+          concat(
+              ascii("HPKE"), i2osp(suite.kemId, 2), i2osp(suite.kdfId, 2), i2osp(suite.aeadId, 2));
+    }
+
+    RawKeyPair generateKeyPair() {
+      final MLKEMKeyPairGenerator generator = new MLKEMKeyPairGenerator();
+      generator.init(new MLKEMKeyGenerationParameters(TestUtil.MISC_SECURE_RANDOM.get(), kem));
+      final AsymmetricCipherKeyPair pair = generator.generateKeyPair();
+      return new RawKeyPair(
+          ((MLKEMPublicKeyParameters) pair.getPublic()).getEncoded(),
+          ((MLKEMPrivateKeyParameters) pair.getPrivate()).getSeed());
+    }
+
+    byte[] publicKeyFromSeed(final byte[] seed) {
+      return new MLKEMPrivateKeyParameters(kem, seed).getPublicKeyParameters().getEncoded();
+    }
+
+    /** A sender's encapsulation and message context. */
+    static final class Setup {
+      final byte[] enc;
+      final Context context;
+
+      Setup(final byte[] enc, final Context context) {
+        this.enc = enc;
+        this.context = context;
+      }
+    }
+
+    /**
+     * SetupBaseS. A null {@code encapsulationSeed} draws fresh randomness; otherwise it is the
+     * 32-byte ML-KEM encapsulation randomness, as the vectors' {@code ikmE}.
+     */
+    Setup setupSender(final byte[] publicKey, final byte[] info, final byte[] encapsulationSeed) {
+      final MLKEMPublicKeyParameters key = new MLKEMPublicKeyParameters(kem, publicKey);
+      final MLKEMGenerator generator = new MLKEMGenerator(TestUtil.MISC_SECURE_RANDOM.get());
+      final SecretWithEncapsulation result =
+          encapsulationSeed == null
+              ? generator.generateEncapsulated(key)
+              : generator.internalGenerateEncapsulated(key, encapsulationSeed);
+      return new Setup(result.getEncapsulation(), keySchedule(result.getSecret(), info));
+    }
+
+    /** SetupBaseR. */
+    Context setupRecipient(final byte[] seed, final byte[] enc, final byte[] info) {
+      final byte[] sharedSecret =
+          new MLKEMExtractor(new MLKEMPrivateKeyParameters(kem, seed)).extractSecret(enc);
+      return keySchedule(sharedSecret, info);
+    }
+
+    /** KeySchedule for base mode (RFC 9180 Section 5.1), with no PSK. */
+    private Context keySchedule(final byte[] sharedSecret, final byte[] info) {
+      final byte[] empty = new byte[0];
+      final byte[] keyScheduleContext =
+          concat(
+              new byte[] {0},
+              labeledExtract(empty, "psk_id_hash", empty),
+              labeledExtract(empty, "info_hash", info));
+      final byte[] secret = labeledExtract(sharedSecret, "secret", empty);
+      return new Context(
+          labeledExpand(secret, "key", keyScheduleContext, keyLength),
+          labeledExpand(secret, "base_nonce", keyScheduleContext, NONCE_LENGTH));
+    }
+
+    private byte[] labeledExtract(final byte[] salt, final String label, final byte[] ikm) {
+      return new HKDFBytesGenerator(TestUtil.bcDigest(hash))
+          .extractPRK(salt, concat(VERSION, suiteId, ascii(label), ikm));
+    }
+
+    private byte[] labeledExpand(
+        final byte[] prk, final String label, final byte[] info, final int length) {
+      final HKDFBytesGenerator hkdf = new HKDFBytesGenerator(TestUtil.bcDigest(hash));
+      hkdf.init(
+          HKDFParameters.skipExtractParameters(
+              prk, concat(i2osp(length, 2), VERSION, suiteId, ascii(label), info)));
+      final byte[] output = new byte[length];
+      hkdf.generateBytes(output, 0, length);
+      return output;
+    }
+
+    /** An AEAD key and base nonce with a sequence number that advances on success only. */
+    static final class Context {
+      private final byte[] key;
+      private final byte[] baseNonce;
+      private long sequence;
+
+      Context(final byte[] key, final byte[] baseNonce) {
+        this.key = key;
+        this.baseNonce = baseNonce;
+      }
+
+      byte[] seal(final byte[] aad, final byte[] plaintext) throws GeneralSecurityException {
+        final byte[] ciphertext = crypt(Cipher.ENCRYPT_MODE, aad, plaintext);
+        sequence++;
+        return ciphertext;
+      }
+
+      byte[] open(final byte[] aad, final byte[] ciphertext) throws GeneralSecurityException {
+        final byte[] plaintext = crypt(Cipher.DECRYPT_MODE, aad, ciphertext);
+        sequence++;
+        return plaintext;
+      }
+
+      private byte[] crypt(final int mode, final byte[] aad, final byte[] input)
+          throws GeneralSecurityException {
+        // The nonce is the base nonce XOR the big-endian sequence number.
+        final byte[] nonce = baseNonce.clone();
+        for (int i = 0; i < Long.SIZE / 8; i++) {
+          nonce[nonce.length - 1 - i] ^= (byte) (sequence >>> (8 * i));
+        }
+        final Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding", TestUtil.BC_PROVIDER);
+        cipher.init(mode, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
+        if (aad.length != 0) {
+          cipher.updateAAD(aad);
+        }
+        return cipher.doFinal(input);
+      }
+    }
+
+    private static byte[] ascii(final String s) {
+      return s.getBytes(StandardCharsets.US_ASCII);
+    }
+
+    private static byte[] i2osp(final int value, final int length) {
+      final byte[] result = new byte[length];
+      for (int i = 0; i < length; i++) {
+        result[length - 1 - i] = (byte) (value >>> (8 * i));
+      }
+      return result;
+    }
+
+    private static byte[] concat(final byte[]... parts) {
+      final ByteArrayOutputStream out = new ByteArrayOutputStream();
+      for (final byte[] part : parts) {
+        out.write(part, 0, part.length);
+      }
+      return out.toByteArray();
+    }
   }
 }
