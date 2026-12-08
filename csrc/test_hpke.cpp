@@ -238,6 +238,68 @@ void test_hpke_seed_conversion()
     }
 }
 
+// A failed setup is reported by call site, with AWS-LC's error kept in the message.
+void test_hpke_setup_failures()
+{
+    const char* const invalid_algorithm_parameter = "java/security/InvalidAlgorithmParameterException";
+    for (const HpkeSuiteRow* suite = kHpkeSuites; suite->kem != nullptr; ++suite) {
+        const size_t public_len = EVP_HPKE_KEM_public_key_len(suite->kem());
+        const size_t enc_len = EVP_HPKE_KEM_enc_len(suite->kem());
+
+        FakeJni setup_jni;
+        FakeArray seed(64);
+        const jlong key_ptr = Java_com_amazon_corretto_crypto_provider_HpkePrivateKey_nativeImport(
+            &setup_jni, nullptr, suite->kem_id, suite->kdf_id, suite->aead_id, &seed);
+        EVP_HPKE_KEY_auto key = EVP_HPKE_KEY_auto::from(reinterpret_cast<EVP_HPKE_KEY*>(key_ptr));
+        TEST_ASSERT(!setup_jni.exception_pending && key.isInitialized());
+        if (!key.isInitialized()) {
+            return;
+        }
+        FakeArray info(0);
+        FakeArray valid_public(0);
+        {
+            jbyteArray encoded = Java_com_amazon_corretto_crypto_provider_HpkePrivateKey_nativeGetPublicKey(
+                &setup_jni, nullptr, key_ptr);
+            TEST_ASSERT(encoded != nullptr);
+            valid_public.bytes = static_cast<FakeArray*>(encoded)->bytes;
+        }
+
+        // Valid inputs set up both contexts, so the failures below come from the inputs.
+        FakeJni ok_jni;
+        FakeArray valid_enc(enc_len);
+        const jlong sender = Java_com_amazon_corretto_crypto_provider_HpkeCipher_nativeSetupSender(
+            &ok_jni, nullptr, suite->kem_id, suite->kdf_id, suite->aead_id, &valid_public, &info, &valid_enc);
+        TEST_ASSERT(sender != 0 && !ok_jni.exception_pending);
+        const jlong recipient = Java_com_amazon_corretto_crypto_provider_HpkeCipher_nativeSetupRecipient(
+            &ok_jni, nullptr, key_ptr, suite->kem_id, suite->kdf_id, suite->aead_id, &valid_enc, &info);
+        TEST_ASSERT(recipient != 0 && !ok_jni.exception_pending);
+        Java_com_amazon_corretto_crypto_provider_HpkeCipher_nativeFreeContext(&ok_jni, nullptr, sender);
+        Java_com_amazon_corretto_crypto_provider_HpkeCipher_nativeFreeContext(&ok_jni, nullptr, recipient);
+
+        // A rejected public key is an invalid key, whatever else AWS-LC queues.
+        for (size_t len : { size_t(0), public_len - 1, public_len }) {
+            FakeJni jni;
+            FakeArray bad_public(len);
+            std::fill(bad_public.bytes.begin(), bad_public.bytes.end(), 0xFF);
+            FakeArray enc_out(enc_len);
+            const jlong ctx = Java_com_amazon_corretto_crypto_provider_HpkeCipher_nativeSetupSender(
+                &jni, nullptr, suite->kem_id, suite->kdf_id, suite->aead_id, &bad_public, &info, &enc_out);
+            TEST_ASSERT(ctx == 0 && jni.exception_pending && jni.exception_name == EX_INVALID_KEY);
+            TEST_ASSERT(jni.exception_message.find("Invalid HPKE public key: error:") == 0);
+        }
+
+        // A rejected encapsulation is an invalid parameter.
+        for (size_t len : { size_t(0), enc_len - 1, enc_len + 1 }) {
+            FakeJni jni;
+            FakeArray bad_enc(len);
+            const jlong ctx = Java_com_amazon_corretto_crypto_provider_HpkeCipher_nativeSetupRecipient(
+                &jni, nullptr, key_ptr, suite->kem_id, suite->kdf_id, suite->aead_id, &bad_enc, &info);
+            TEST_ASSERT(ctx == 0 && jni.exception_pending && jni.exception_name == invalid_algorithm_parameter);
+            TEST_ASSERT(jni.exception_message.find("Invalid HPKE encapsulation: error:") == 0);
+        }
+    }
+}
+
 } // namespace
 
 int main()
@@ -246,5 +308,6 @@ int main()
     RUNTEST(test_hpke_array_scopes);
     RUNTEST(test_hpke_acquisition_failure);
     RUNTEST(test_hpke_seed_conversion);
+    RUNTEST(test_hpke_setup_failures);
     END_TEST();
 }

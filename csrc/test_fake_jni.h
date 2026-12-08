@@ -44,6 +44,7 @@ struct FakeJni : JNIEnv {
     bool fail_new = false;
     _jclass exception_class;
     std::string exception_name;
+    std::string exception_message;
     bool exception_pending = false;
 
     FakeJni()
@@ -95,10 +96,11 @@ struct FakeJni : JNIEnv {
             jni.exception_name = name;
             return &jni.exception_class;
         };
-        table.ThrowNew = [](JNIEnv* env, jclass clazz, const char*) -> jint {
+        table.ThrowNew = [](JNIEnv* env, jclass clazz, const char* message) -> jint {
             FakeJni& jni = state(env);
             TEST_ASSERT(jni.active == 0 && clazz == &jni.exception_class);
             jni.exception_pending = true;
+            jni.exception_message = message;
             return 0;
         };
         table.GetPrimitiveArrayCritical = [](JNIEnv* env, jarray array, jboolean* copied) -> void* {

@@ -13,6 +13,7 @@
 #include <openssl/mem.h>
 #include <memory>
 #include <new>
+#include <string>
 #include <vector>
 
 using namespace AmazonCorrettoCryptoProvider;
@@ -55,12 +56,11 @@ void free_hpke_ctx(EVP_HPKE_CTX* ctx)
 
 typedef std::unique_ptr<EVP_HPKE_CTX, decltype(&free_hpke_ctx)> HpkeCtxPtr;
 
-// True if the oldest error in the queue is an EVP error with one of the two reasons. Does not
-// consume the queue.
-bool peek_is_evp_reason(int reason1, int reason2)
+// The setup calls take only the peer's key or encapsulation as untrusted input, so a failure is reported by call
+// site as an invalid key or parameter, not by which error AWS-LC queued. The AWS-LC error stays in the message.
+java_ex setup_failure(const char* ex_class, const char* description)
 {
-    const uint32_t err = ERR_peek_error();
-    return ERR_GET_LIB(err) == ERR_LIB_EVP && (ERR_GET_REASON(err) == reason1 || ERR_GET_REASON(err) == reason2);
+    return java_ex(ex_class, std::string(description) + ": " + opensslErrorWithDefault("no AWS-LC error reported"));
 }
 
 HpkeCtxPtr new_hpke_ctx()
@@ -278,16 +278,11 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_amazon_corretto_crypto_provider_Hpke
         HpkeCtxPtr ctx = new_hpke_ctx();
         uint8_t enc[EVP_HPKE_MAX_ENC_LENGTH];
         size_t enc_len = 0;
-        // Classify only errors from this setup call.
+        // Report only errors from this setup call.
         ERR_clear_error();
         if (!EVP_HPKE_CTX_setup_sender(ctx.get(), enc, &enc_len, sizeof(enc), kem, suite->kdf(), suite->aead(),
                 pub.data(), pub.size(), info.data(), info.size())) {
-            // Malformed peer keys are InvalidKeyException; other failures remain crypto errors.
-            if (peek_is_evp_reason(EVP_R_INVALID_PEER_KEY, EVP_R_DECODE_ERROR)) {
-                drainOpensslErrors();
-                throw_java_ex(EX_INVALID_KEY, "Invalid HPKE public key");
-            }
-            throw_openssl("Unable to set up HPKE sender");
+            throw setup_failure(EX_INVALID_KEY, "Invalid HPKE public key");
         }
         if (enc_len != encBuf.len()) {
             throw_java_ex(EX_RUNTIME_CRYPTO, "Unexpected HPKE encapsulation length");
@@ -320,11 +315,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_amazon_corretto_crypto_provider_Hpke
         if (!EVP_HPKE_CTX_setup_recipient(
                 ctx.get(), key, suite->kdf(), suite->aead(), enc.data(), enc.size(), info.data(), info.size())) {
             // Invalid encapsulation fails initialization; implicit rejection fails authentication later.
-            if (peek_is_evp_reason(EVP_R_INVALID_PEER_KEY, EVP_R_DECODE_ERROR)) {
-                drainOpensslErrors();
-                throw_java_ex(EX_INVALID_ALGORITHM_PARAMETER, "Invalid HPKE encapsulation");
-            }
-            throw_openssl("Unable to set up HPKE recipient");
+            throw setup_failure(EX_INVALID_ALGORITHM_PARAMETER, "Invalid HPKE encapsulation");
         }
         return reinterpret_cast<jlong>(ctx.release());
     } catch (java_ex& ex) {

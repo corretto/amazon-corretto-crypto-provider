@@ -469,6 +469,8 @@ public class HpkeTest {
             InvalidKeyException.class,
             () -> sender.init(Cipher.ENCRYPT_MODE, badKey, suite.spec()));
     assertEquals(InvalidKeyException.class, ex.getClass());
+    // The AWS-LC error stays in the message to aid debugging.
+    assertTrue(ex.getMessage().startsWith("Invalid HPKE public key: error:"), ex.getMessage());
     assertNull(sender.getIV());
     final KeyPair kp = suite.generateKeyPair();
     sender.init(Cipher.ENCRYPT_MODE, kp.getPublic(), suite.spec());
