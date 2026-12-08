@@ -2,13 +2,82 @@
 
 ## 2.6.0
 
+### Overview
+Use AWS-LC [v5.12.0](https://github.com/aws/aws-lc/releases/tag/v5.12.0) for ACCP
+and AWS-LC-FIPS [v4.2.0](https://github.com/aws/aws-lc/releases/tag/v4.2.0) for ACCP-FIPS.
+
+This release does not publish an `osx-x86_64` Jar. 2.5.0 is the last release that does.
+See [Platform Support](https://github.com/corretto/amazon-corretto-crypto-provider#platform-support)
+in the README for the classifiers each build publishes.
+
 ### Minor
 * Moved ACCP-FIPS to AWS-LC-FIPS 4.x, covered by FIPS certificates [5595](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5595) (dynamic) and [5596](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5596) (static). ML-DSA is an approved service in that module, so ACCP-FIPS now registers ML-DSA KeyFactory, KeyPairGenerator and Signature, and `MlDsaUtils` works in FIPS builds.
+* [PR 396:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/396) Support HMAC with precomputed keys
 * [PR 433:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/433) Add build option for exposing self-test failure messages
+* [PR 438:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/438) Generate Ed25519 keys without SunEC, extending Ed25519 support below JDK 15
+* [PR 448:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/448) Remove the under-specified `AES` Cipher alias
+* [PR 449:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/449) Remove the "legacy build" option
+* [PR 458:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/458) Support for AES/CFB/NoPadding
+* [PR 483:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/483) Support for X25519 key generation
+* [PR 489:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/489) Support for ML-KEM
+* [PR 498:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/498) Support for AES/KW/NoPadding
+* [PR 500:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/500) Support for X25519 key agreement
+* [PR 503:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/503) Support for HmacSHA224
+* [PR 506:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/506) Add `EcUtils` with RFC 5915 EC private key encoding
+* [PR 507:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/507) Allow a custom P source label for RSA OAEP
+* [PR 515:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/515) Support for NONEwithRSASSA-PSS
+* [PR 519:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/519) Support for NONEwithRSA
+* [PR 531:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/531) Add `MlKemUtils` with ML-KEM seed private key expansion
+* [PR 537:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/537) Support for NONEwithEd25519ph
+* [PR 540:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/540) Add `DigestUtils.digestInfoWrap`
+* [PR 543:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/543) Support for PBKDF2
+* [PR 548:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/548) Make ML-KEM shared secrets destroyable
+* [PR 553:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/553) Make ACCP X25519 usable by JSSE for TLS 1.3
+* [PR 555:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/555) Support SHA3 digests in RSASSA-PSS
+* [PR 561:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/561) Make ACCP ML-KEM usable by JSSE
+* [PR 562:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/562) Support SHA3 digests in PKCS#1 v1.5 RSA signatures
+* [PR 564:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/564) Always ship a multi-release Jar, so ML-KEM registers on KEM-capable JDKs. Building ACCP now requires JDK 17 or newer
+* [PR 571:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/571) Support for AES/CTR/NoPadding
+* [PR 574:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/574) Support the `Generic` output algorithm in KeyAgreement
+* [PR 575:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/575) Select an ML-KEM parameter set on the generic ML-KEM KeyPairGenerator
 
 ### Patch
 * Removed ACCP's hand-rolled ML-KEM SubjectPublicKeyInfo encoder and decoder, which stood in for the `i2d_PUBKEY` and `d2i_PUBKEY` that AWS-LC-FIPS 3.x lacked for ML-KEM. ACCP-FIPS still supplies the RFC 9935 `seed` private-key decoder, which the FIPS module does not implement.
 * Documented ACCP's current glibc floor (2.26, Amazon Linux 2) in a new Platform Support section. A future release will raise this floor when the release pipeline moves off Amazon Linux 2, and will be called out here when it happens.
+* [PR 456:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/456) Throw InvalidKeyException from Signature init when the key's algorithm is null
+* [PR 461:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/461) Increase the AWS-LC FIPS error message limit
+* [PR 479:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/479) Remove use of the deprecated SecurityManager and AccessController
+* [PR 480:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/480) Fix `AccessibleByteArrayOutputStream` buffer resize logic
+* [PR 505:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/505) Check POSIX permissions on the native library before loading it
+* [PR 521:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/521) Parse RSA keys carrying the id-RSASSA-PSS OID
+* [PR 522:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/522) Add `toString()` to `EvpEcPublicKey`
+* [PR 523:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/523) Add `toString()` to `EvpRsaPublicKey`
+* [PR 524:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/524) Match elliptic curve aliases by OID instead of name
+* [PR 526:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/526) Match public `EvpKey` hash codes to the JDK's on JDK 22 and newer
+* [PR 527:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/527) Validate key agreement parameters before retaining the private key
+* [PR 528:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/528) Miscellaneous defense-in-depth fixups
+* [PR 529:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/529) Relax the experimental FIPS check for ML-KEM
+* [PR 530:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/530) Zeroize sensitive buffers on more failure paths
+* [PR 535:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/535) Throw IllegalBlockSizeException for undersized RSA ciphertext
+* [PR 536:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/536) Remove the NONEwithRSA input length restriction
+* [PR 541:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/541) Ignore rather than reject `KeyPairGenerator.initialize` for X25519, and restrict X25519 registration to JDK 12 and newer
+* [PR 542:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/542) Re-initialize the AES-GCM native context when the IV length changes
+* [PR 545:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/545) Deep-copy the encoded key in `HmacState.clone()`
+* [PR 546:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/546) Reset the RSA Cipher buffer on init and on `doFinal` failure
+* [PR 547:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/547) Zeroize native copies of sensitive `JByteArrayCritical` buffers
+* [PR 572:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/572) Fix no-argument `doFinal` throwing on AES/CFB/NoPadding
+* [PR 577:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/577) Decide ML-KEM seed handling from the linked AWS-LC rather than the build flavor
+* [PR 591:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/591) Avoid heap copies for direct ByteBuffers in AES-GCM
+* [PR 593:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/593) Reject non-positive values in `RSAPublicKeySpec`
+* [PR 599:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/599) Throw InvalidParameterException for invalid ML-DSA and ML-KEM key sizes
+* [PR 600:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/600) Accept `NamedParameterSpec` in the ML-DSA KeyPairGenerators
+* [PR 601:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/601) Throw InvalidKeySpecException from `KeyFactory.generatePublic(null)`
+* [PR 602:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/602) Stop marking converted keys as ephemeral
+* [PR 603:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/603) Report the ML-DSA and ML-KEM parameter set from `Key.getParams()`
+* [PR 609:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/609) Use PKCS#1 padding with keys carrying the id-RSASSA-PSS OID
+* [PR 617:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/617) Follow the linked AWS-LC on the ML-KEM `both` private key CHOICE
+* [PR 621:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/621) Accept the X25519 name for XDH keys in key translation
+* [PR 624:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/624) Free a generated key pair's native key on destroy
 
 ## 2.5.0
 
