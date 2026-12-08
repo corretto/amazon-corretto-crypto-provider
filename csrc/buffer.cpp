@@ -59,9 +59,10 @@ jbyteArray bytesToArray(raii_env& env, const uint8_t* data, size_t length)
 
     if (len != 0) {
         env->SetByteArrayRegion(array, 0, len, reinterpret_cast<const jbyte*>(data));
-        // If something went wrong above, rethrow that exception as a C++ exception now
-        env.rethrow_java_exception();
     }
+
+    // If something went wrong above, rethrow that exception as a C++ exception now
+    env.rethrow_java_exception();
 
     return array;
 }

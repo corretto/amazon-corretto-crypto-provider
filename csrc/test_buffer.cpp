@@ -22,8 +22,11 @@ void test_array_conversions()
     TEST_ASSERT(java_buffer::from_array(env, &empty_array).to_vector(env).empty());
     TEST_ASSERT(jni.reads == 0);
     TEST_ASSERT(static_cast<FakeArray*>(vecToArray(env, empty))->bytes.empty());
+    const int checks = jni.exception_checks;
     TEST_ASSERT(static_cast<FakeArray*>(bytesToArray(env, nullptr, 0))->bytes.empty());
     TEST_ASSERT(jni.writes == 0);
+    // Even with nothing to copy, a pending Java exception must still be rethrown.
+    TEST_ASSERT(jni.exception_checks == checks + 1);
 
     FakeArray array(4);
     array.bytes = { 1, 2, 3, 4 };

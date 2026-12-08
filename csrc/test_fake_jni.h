@@ -40,6 +40,7 @@ struct FakeJni : JNIEnv {
     int new_arrays = 0;
     int reads = 0;
     int writes = 0;
+    int exception_checks = 0;
     bool fail_new = false;
     _jclass exception_class;
     std::string exception_name;
@@ -85,6 +86,7 @@ struct FakeJni : JNIEnv {
         };
         table.ExceptionCheck = [](JNIEnv* env) -> jboolean {
             TEST_ASSERT(state(env).active == 0);
+            ++state(env).exception_checks;
             return state(env).exception_pending ? JNI_TRUE : JNI_FALSE;
         };
         table.FindClass = [](JNIEnv* env, const char* name) -> jclass {
