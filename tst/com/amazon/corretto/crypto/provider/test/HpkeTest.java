@@ -170,6 +170,32 @@ public class HpkeTest {
         () -> sneakyInvoke_int(spi, "engineGetKeySize", rsa.getPublic()));
   }
 
+  /** Cipher validates ranges itself, so this calls the SPI directly to reach its own check. */
+  @ParameterizedTest
+  @EnumSource(HpkeTestSuite.class)
+  public void engineDoFinalRejectsBadRangeBeforeAllocating(final HpkeTestSuite suite)
+      throws Throwable {
+    suite.assumeAvailable();
+    final KeyPair kp = suite.generateKeyPair();
+    final Object spi = TestUtil.sneakyConstruct("com.amazon.corretto.crypto.provider.HpkeCipher");
+    sneakyInvoke(spi, "engineInit", Cipher.ENCRYPT_MODE, kp.getPublic(), suite.spec(), null);
+    final byte[] input = new byte[16];
+    // Sizing the output for this length fails with IllegalStateException, which would mask the
+    // bad range if the output were sized first.
+    assertThrows(
+        ArrayIndexOutOfBoundsException.class,
+        () -> sneakyInvoke(spi, "engineDoFinal", input, 0, Integer.MAX_VALUE));
+    assertThrows(
+        ArrayIndexOutOfBoundsException.class,
+        () -> sneakyInvoke(spi, "engineDoFinal", input, 8, 16));
+    assertThrows(
+        ArrayIndexOutOfBoundsException.class,
+        () -> sneakyInvoke(spi, "engineDoFinal", input, -1, 4));
+    // The rejected calls leave the cipher usable.
+    final byte[] ct = sneakyInvoke(spi, "engineDoFinal", input, 0, input.length);
+    assertEquals(input.length + HpkeTestSuite.AEAD_OVERHEAD, ct.length);
+  }
+
   @Test
   public void testSuiteAvailabilityMatchesNativeSuiteTable() {
     // TODO: drop the FIPS exclusion if AWS-LC-FIPS moves HPKE into the module boundary.

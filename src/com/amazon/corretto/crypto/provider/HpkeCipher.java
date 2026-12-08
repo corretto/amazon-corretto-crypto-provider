@@ -445,6 +445,11 @@ class HpkeCipher extends CipherSpi {
     synchronized (lock_) {
       assertInitialized();
       final int len = input == null ? 0 : inputLen;
+      if (input != null) {
+        // Validate the range before sizing the output, so a bad range cannot cause a huge
+        // allocation.
+        Utils.checkArrayLimits(input, inputOffset, len);
+      }
       final byte[] output = new byte[outputSize(len)];
       try {
         final int written = doFinal(input, inputOffset, len, output, 0);
