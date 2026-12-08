@@ -2,9 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.amazon.corretto.crypto.provider;
 
-import java.lang.invoke.MethodHandle;
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.MethodType;
 import java.security.InvalidAlgorithmParameterException;
 import java.security.spec.AlgorithmParameterSpec;
 import java.util.Arrays;
@@ -22,9 +19,8 @@ import java.util.Objects;
  * </ul>
  *
  * <p>Suite support depends on the linked AWS-LC, is absent in ACCP-FIPS, and is checked when a
- * Cipher or KeyPairGenerator is initialized, or a key is imported with {@code fromEncoded}. ACCP
- * also accepts JDK 26's {@code javax.crypto.spec.HPKEParameterSpec} for supported base-mode suites;
- * PSK and auth modes are unsupported.
+ * Cipher or KeyPairGenerator is initialized, or a key is imported with {@code fromEncoded}. PSK and
+ * auth modes are unsupported. JDK 26's {@code javax.crypto.spec.HPKEParameterSpec} is not accepted.
  *
  * <p>Instances are immutable, so the constants are safe to share. Byte arrays are copied on the way
  * in and on the way out.
@@ -48,8 +44,6 @@ public final class HpkeSpec implements AlgorithmParameterSpec {
 
   /** AEAD id for AES-256-GCM (RFC 9180). */
   public static final int AEAD_AES_256_GCM = 0x0002;
-
-  private static final String JDK_SPEC_CLASS = "javax.crypto.spec.HPKEParameterSpec";
 
   /** ML-KEM-768, HKDF-SHA256, AES-128-GCM; base mode, empty info. */
   public static final HpkeSpec ML_KEM_768_HKDF_SHA256_AES_128_GCM =
@@ -114,62 +108,21 @@ public final class HpkeSpec implements AlgorithmParameterSpec {
   }
 
   /**
-   * Adapts ACCP or JDK parameters without checking suite support; see {@link HpkeSuite#require}.
+   * Returns {@code params} as an {@code HpkeSpec} without checking suite support; see {@link
+   * HpkeSuite#require}.
    *
-   * @throws InvalidAlgorithmParameterException if {@code params} is null, of another type, a JDK
-   *     spec with a PSK or an auth key
+   * @throws InvalidAlgorithmParameterException if {@code params} is null or not an {@code HpkeSpec}
    */
   static HpkeSpec from(final AlgorithmParameterSpec params)
       throws InvalidAlgorithmParameterException {
     if (params == null) {
-      throw new InvalidAlgorithmParameterException(
-          "An HpkeSpec (or, on JDK 26+, javax.crypto.spec.HPKEParameterSpec) must be"
-              + " provided");
+      throw new InvalidAlgorithmParameterException("An HpkeSpec must be provided");
     }
-    if (params instanceof HpkeSpec) {
-      return (HpkeSpec) params;
-    }
-    if (JdkSpec.CLASS == null || !JdkSpec.CLASS.isInstance(params)) {
+    if (!(params instanceof HpkeSpec)) {
       throw new InvalidAlgorithmParameterException(
           "Unsupported params type: " + params.getClass().getName());
     }
-    try {
-      final Object p = params;
-      return fromComponents(
-          (int) JdkSpec.KEM_ID.invokeExact(p),
-          (int) JdkSpec.KDF_ID.invokeExact(p),
-          (int) JdkSpec.AEAD_ID.invokeExact(p),
-          (byte[]) (Object) JdkSpec.INFO.invokeExact(p),
-          (byte[]) (Object) JdkSpec.ENCAPSULATION.invokeExact(p),
-          (Object) JdkSpec.PSK.invokeExact(p),
-          (byte[]) (Object) JdkSpec.PSK_ID.invokeExact(p),
-          (Object) JdkSpec.AUTH_KEY.invokeExact(p));
-    } catch (final InvalidAlgorithmParameterException | RuntimeException | Error ex) {
-      throw ex;
-    } catch (final Throwable t) {
-      // The accessors declare no checked exceptions, so this is unreachable in practice.
-      throw new InvalidAlgorithmParameterException("Cannot read " + JDK_SPEC_CLASS, t);
-    }
-  }
-
-  /** Converts JDK accessor values independently of reflection, allowing tests on older JDKs. */
-  private static HpkeSpec fromComponents(
-      final int kemId,
-      final int kdfId,
-      final int aeadId,
-      final byte[] info,
-      final byte[] encapsulation,
-      final Object psk,
-      final byte[] pskId,
-      final Object authKey)
-      throws InvalidAlgorithmParameterException {
-    if (psk != null || (pskId != null && pskId.length != 0)) {
-      throw new InvalidAlgorithmParameterException("HPKE PSK mode is not supported");
-    }
-    if (authKey != null) {
-      throw new InvalidAlgorithmParameterException("HPKE auth mode is not supported");
-    }
-    return create(kemId, kdfId, aeadId, info, encapsulation);
+    return (HpkeSpec) params;
   }
 
   private static void checkId(final String name, final int id) {
@@ -303,70 +256,5 @@ public final class HpkeSpec implements AlgorithmParameterSpec {
         aeadId,
         info.length,
         encapsulation == null ? "none" : encapsulation.length + " bytes");
-  }
-
-  /**
-   * Lazy, cached reflection preserves JDK 8 compatibility. Handles return {@code int} or {@code
-   * Object} to avoid linking newer types such as {@code AsymmetricKey}. {@code CLASS} stays null if
-   * lookup fails.
-   */
-  private static final class JdkSpec {
-    static final Class<?> CLASS;
-    static final MethodHandle KEM_ID;
-    static final MethodHandle KDF_ID;
-    static final MethodHandle AEAD_ID;
-    static final MethodHandle INFO;
-    static final MethodHandle ENCAPSULATION;
-    static final MethodHandle PSK;
-    static final MethodHandle PSK_ID;
-    static final MethodHandle AUTH_KEY;
-
-    static {
-      Class<?> cls = null;
-      MethodHandle kemId = null;
-      MethodHandle kdfId = null;
-      MethodHandle aeadId = null;
-      MethodHandle info = null;
-      MethodHandle encapsulation = null;
-      MethodHandle psk = null;
-      MethodHandle pskId = null;
-      MethodHandle authKey = null;
-      try {
-        // A null loader is the bootstrap loader, which defines javax.crypto.spec.
-        final Class<?> c = Class.forName(JDK_SPEC_CLASS, false, null);
-        kemId = accessor(c, "kem_id", int.class);
-        kdfId = accessor(c, "kdf_id", int.class);
-        aeadId = accessor(c, "aead_id", int.class);
-        info = accessor(c, "info", Object.class);
-        encapsulation = accessor(c, "encapsulation", Object.class);
-        psk = accessor(c, "psk", Object.class);
-        pskId = accessor(c, "psk_id", Object.class);
-        authKey = accessor(c, "authKey", Object.class);
-        cls = c;
-      } catch (final ReflectiveOperationException | LinkageError | RuntimeException ex) {
-        // Not on this JDK (or not usable): JDK specs are then rejected as an unsupported type.
-        cls = null;
-      }
-      CLASS = cls;
-      KEM_ID = kemId;
-      KDF_ID = kdfId;
-      AEAD_ID = aeadId;
-      INFO = info;
-      ENCAPSULATION = encapsulation;
-      PSK = psk;
-      PSK_ID = pskId;
-      AUTH_KEY = authKey;
-    }
-
-    /** A handle for {@code cls.name()} typed {@code (Object) -> returnType}. */
-    private static MethodHandle accessor(
-        final Class<?> cls, final String name, final Class<?> returnType)
-        throws ReflectiveOperationException {
-      return MethodHandles.publicLookup()
-          .unreflect(cls.getMethod(name))
-          .asType(MethodType.methodType(returnType, Object.class));
-    }
-
-    private JdkSpec() {}
   }
 }

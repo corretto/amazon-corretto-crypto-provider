@@ -91,19 +91,22 @@ For ML-DSA key generation (`KeyPairGenerator`) and signing (`Signature.initSign(
 
 ## HPKE differs from JDK 26's HPKE Cipher
 
-ACCP accepts `HpkeSpec` on JDK 8+ and JDK 26's `javax.crypto.spec.HPKEParameterSpec` for
-ML-KEM-768 and ML-KEM-1024 base-mode suites. Classical DHKEM, PSK/auth modes, and secret export are unsupported.
+ACCP's `HPKE` Cipher and KeyPairGenerator are not interchangeable with JDK 26's `HPKE` Cipher.
+ACCP accepts only its own `HpkeSpec`, on JDK 8+, for ML-KEM-768 and ML-KEM-1024 base-mode suites.
+JDK 26's `javax.crypto.spec.HPKEParameterSpec` is rejected with `InvalidAlgorithmParameterException`.
+Classical DHKEM, PSK/auth modes, and secret export are unsupported.
 
 ACCP requires suite-bound `HpkePublicKey` and `HpkePrivateKey` objects with `RAW` encodings
 (public key bytes or a 64-byte private seed), and an explicitly initialized `HPKE` KeyPairGenerator.
-SunJCE uses the KEM's generator; JDK 26 has no standard ML-KEM HPKE key type.
+SunJCE uses the KEM's generator; JDK 26 has no standard ML-KEM HPKE key type. Keys and parameters
+do not work across providers. ACCP registers the Cipher under the same `HPKE` name as SunJCE but
+only for ACCP's `HpkeKey` classes, so initializing it with a JDK key selects SunJCE.
 
 ACCP buffers messages until `doFinal`; encryption `update` returns no output, while SunJCE returns
 ciphertext. Caller-supplied `SecureRandom` is ignored in favor of AWS-LC's DRBG.
 
-ACCP parameters compare by value and print suite ids and `info`/encapsulation lengths; JDK parameters
-use identity equality and print `info`. See [HPKE Considerations](./README.md#hpke-considerations)
-for usage and API links.
+ACCP parameters compare by value and print suite ids and `info`/encapsulation lengths. See
+[HPKE Considerations](./README.md#hpke-considerations) for usage and API links.
 
 # Extensions
 Applications are unlikely to directly encounter any of these changes but may choose to take advantage of them.

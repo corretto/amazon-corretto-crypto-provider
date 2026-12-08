@@ -17,7 +17,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import com.amazon.corretto.crypto.provider.HpkeKey;
 import com.amazon.corretto.crypto.provider.HpkePrivateKey;
 import com.amazon.corretto.crypto.provider.HpkePublicKey;
 import com.amazon.corretto.crypto.provider.HpkeSpec;
@@ -47,7 +46,6 @@ import javax.crypto.Cipher;
 import javax.crypto.ShortBufferException;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.IvParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
 import javax.security.auth.Destroyable;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -948,7 +946,6 @@ public class HpkeTest {
 
   private static final HpkeSpec SUITE = HpkeSpec.ML_KEM_768_HKDF_SHA256_AES_128_GCM;
   private static final String JDK_SPEC_CLASS = "javax.crypto.spec.HPKEParameterSpec";
-  private static final byte[] EMPTY = new byte[0];
 
   @Test
   public void ofAcceptsAnyIdInRangeButRejectsOutOfRange() {
@@ -1027,143 +1024,29 @@ public class HpkeTest {
     assertNotEquals(SUITE, SUITE.withEncapsulation(new byte[0]));
   }
 
-  private static HpkeSpec fromComponents(
-      final int kem,
-      final int kdf,
-      final int aead,
-      final byte[] info,
-      final byte[] enc,
-      final Object psk,
-      final byte[] pskId,
-      final Object authKey)
-      throws Throwable {
-    return sneakyInvoke(
-        HpkeSpec.class, "fromComponents", kem, kdf, aead, info, enc, psk, pskId, authKey);
-  }
-
-  private static HpkeSpec from(final AlgorithmParameterSpec params) throws Throwable {
-    return sneakyInvoke(HpkeSpec.class, "from", params);
-  }
-
-  private static void assertRejected(final String message, final ThrowingSupplier call) {
-    final InvalidAlgorithmParameterException ex =
-        Assertions.assertThrows(InvalidAlgorithmParameterException.class, call::get);
-    assertTrue(ex.getMessage().contains(message), ex.getMessage());
-  }
-
-  private interface ThrowingSupplier {
-    Object get() throws Throwable;
-  }
-
-  @ParameterizedTest
-  @EnumSource(HpkeTestSuite.class)
-  public void convertsCuratedSuites(final HpkeTestSuite suite) throws Throwable {
-    final byte[] info = {1, 2, 3};
-    final byte[] enc = {4, 5, 6, 7};
-    final HpkeSpec spec =
-        fromComponents(suite.kemId, suite.kdfId, suite.aeadId, info, enc, null, EMPTY, null);
-    assertEquals(suite.spec().withInfo(info).withEncapsulation(enc), spec);
-    // Arrays are copied on the way in.
-    info[0] = 9;
-    enc[0] = 9;
-    assertEquals(1, spec.info()[0]);
-    assertEquals(4, spec.encapsulation()[0]);
-  }
-
   @Test
-  public void emptyInfoAndNoEncapsulation() throws Throwable {
-    final HpkeTestSuite suite = HpkeTestSuite.MLKEM768;
-    final HpkeSpec spec =
-        fromComponents(suite.kemId, suite.kdfId, suite.aeadId, EMPTY, null, null, EMPTY, null);
-    assertEquals(suite.namedSpec(), spec);
-    assertArrayEquals(EMPTY, spec.info());
-    assertNull(spec.encapsulation());
-    assertEquals(
-        suite.namedSpec(),
-        fromComponents(suite.kemId, suite.kdfId, suite.aeadId, null, null, null, null, null));
-  }
-
-  @Test
-  public void rejectsPskAndAuthModes() throws Throwable {
-    final HpkeTestSuite s = HpkeTestSuite.MLKEM768;
-    final Object psk = new SecretKeySpec(new byte[32], "Generic");
-    assertRejected(
-        "PSK",
-        () -> fromComponents(s.kemId, s.kdfId, s.aeadId, EMPTY, null, psk, new byte[] {1}, null));
-    assertRejected(
-        "PSK", () -> fromComponents(s.kemId, s.kdfId, s.aeadId, EMPTY, null, psk, EMPTY, null));
-    assertRejected(
-        "PSK",
-        () -> fromComponents(s.kemId, s.kdfId, s.aeadId, EMPTY, null, null, new byte[] {1}, null));
-    final Object authKey = new Object();
-    assertRejected(
-        "auth",
-        () -> fromComponents(s.kemId, s.kdfId, s.aeadId, EMPTY, null, null, EMPTY, authKey));
-  }
-
-  private static Class<?> jdkSpecClassOrSkip() {
-    Class<?> cls = null;
+  public void rejectsJdkHpkeParameterSpec() throws Exception {
+    final Class<?> cls;
     try {
       cls = Class.forName(JDK_SPEC_CLASS);
     } catch (final ClassNotFoundException ex) {
-      // Not on this JDK.
+      assumeTrue(false, JDK_SPEC_CLASS + " requires JDK 26+");
+      return;
     }
-    assumeTrue(cls != null, JDK_SPEC_CLASS + " requires JDK 26+");
-    return cls;
-  }
-
-  /** {@code HPKEParameterSpec.of(kem, kdf, aead)}, optionally {@code .withInfo(info)}. */
-  private static AlgorithmParameterSpec jdkSpec(
-      final Class<?> cls, final HpkeTestSuite suite, final byte[] info) throws Exception {
-    Object spec =
-        cls.getMethod("of", int.class, int.class, int.class)
-            .invoke(null, suite.kemId, suite.kdfId, suite.aeadId);
-    if (info != null) {
-      spec = cls.getMethod("withInfo", byte[].class).invoke(spec, (Object) info);
-    }
-    return (AlgorithmParameterSpec) spec;
-  }
-
-  private static AlgorithmParameterSpec withEncapsulation(
-      final Class<?> cls, final AlgorithmParameterSpec spec, final byte[] enc) throws Exception {
-    return (AlgorithmParameterSpec)
-        cls.getMethod("withEncapsulation", byte[].class).invoke(spec, (Object) enc);
-  }
-
-  @ParameterizedTest
-  @EnumSource(HpkeTestSuite.class)
-  public void realJdkSpecRoundTrip(final HpkeTestSuite suite) throws Exception {
-    final Class<?> cls = jdkSpecClassOrSkip();
-    suite.assumeAvailable();
-    final byte[] info = {1, 2, 3};
-    final byte[] aad = {4, 5};
-    final byte[] plaintext = {6, 7, 8, 9};
-
-    final KeyPairGenerator kpg = KeyPairGenerator.getInstance("HPKE", NATIVE_PROVIDER);
-    kpg.initialize(jdkSpec(cls, suite, null));
-    final KeyPair pair = kpg.generateKeyPair();
-    assertEquals(suite.namedSpec(), ((HpkeKey) pair.getPublic()).parameterSpec());
-
-    final AlgorithmParameterSpec spec = jdkSpec(cls, suite, info);
-    final Cipher sender = Cipher.getInstance("HPKE", NATIVE_PROVIDER);
-    sender.init(Cipher.ENCRYPT_MODE, pair.getPublic(), spec);
-    final byte[] enc = sender.getIV();
-    assertEquals(suite.encLength, enc.length);
-    sender.updateAAD(aad);
-    final byte[] ct = sender.doFinal(plaintext);
-
-    final Cipher recipient = Cipher.getInstance("HPKE", NATIVE_PROVIDER);
-    recipient.init(
-        Cipher.DECRYPT_MODE, pair.getPrivate(), withEncapsulation(cls, spec, enc.clone()));
-    recipient.updateAAD(aad);
-    assertArrayEquals(plaintext, recipient.doFinal(ct));
-
-    final Cipher accpRecipient = Cipher.getInstance("HPKE", NATIVE_PROVIDER);
-    accpRecipient.init(
-        Cipher.DECRYPT_MODE,
-        pair.getPrivate(),
-        suite.spec().withInfo(info).withEncapsulation(Arrays.copyOf(enc, enc.length)));
-    accpRecipient.updateAAD(aad);
-    assertArrayEquals(plaintext, accpRecipient.doFinal(ct));
+    final HpkeTestSuite suite = anyAvailableSuite();
+    final AlgorithmParameterSpec jdkSpec =
+        (AlgorithmParameterSpec)
+            cls.getMethod("of", int.class, int.class, int.class)
+                .invoke(null, suite.kemId, suite.kdfId, suite.aeadId);
+    final KeyPair kp = suite.generateKeyPair();
+    final InvalidAlgorithmParameterException cipherEx =
+        Assertions.assertThrows(
+            InvalidAlgorithmParameterException.class,
+            () -> cipher().init(Cipher.ENCRYPT_MODE, kp.getPublic(), jdkSpec));
+    assertTrue(
+        cipherEx.getMessage().startsWith("Unsupported params type: "), cipherEx.getMessage());
+    assertThrows(
+        InvalidAlgorithmParameterException.class,
+        () -> KeyPairGenerator.getInstance("HPKE", NATIVE_PROVIDER).initialize(jdkSpec));
   }
 }

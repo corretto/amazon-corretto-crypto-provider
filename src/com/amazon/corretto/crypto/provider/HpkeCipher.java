@@ -92,8 +92,7 @@ class HpkeCipher extends CipherSpi {
   /**
    * Initializes a fresh HPKE context at sequence number 0. Encryption requires an {@link
    * HpkePublicKey}; decryption requires an undestroyed {@link HpkePrivateKey}. Parameters must be
-   * an {@link HpkeSpec} or JDK 26's {@code javax.crypto.spec.HPKEParameterSpec}, naming the key's
-   * suite in base mode.
+   * an {@link HpkeSpec} naming the key's suite in base mode.
    *
    * <p>The sender's spec must have no encapsulation. Initialization encapsulates immediately, and
    * {@link #engineGetIV()} returns the resulting {@code enc}. The recipient's spec must carry that
@@ -232,9 +231,7 @@ class HpkeCipher extends CipherSpi {
       throws InvalidKeyException {
     synchronized (lock_) {
       reset();
-      throw new InvalidKeyException(
-          "An HpkeSpec (or, on JDK 26+, javax.crypto.spec.HPKEParameterSpec) must be"
-              + " provided");
+      throw new InvalidKeyException("An HpkeSpec must be provided");
     }
   }
 
