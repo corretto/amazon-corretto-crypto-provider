@@ -49,10 +49,9 @@ EVP_PKEY* der2EvpPrivateKey(const unsigned char* der,
     EVP_PKEY* result = d2i_PrivateKey(evpType, NULL, &der_mutable_ptr, derLen);
 
     // Fallover for ML-KEM PKCS8: the FIPS module's kem_priv_decode takes only the expandedKey CHOICE, so
-    // d2i_PrivateKey fails on a seed-format ML-KEM private key there. Each CHOICE reconstructs the key the way
-    // AWS-LC's own decoder does: expandedKey sets only the raw secret key and leaves the public key
-    // unpopulated, while seed derives the whole key pair. parseMLKEMPrivateKey returns nullptr for anything
-    // it cannot handle.
+    // d2i_PrivateKey fails on a seed-format ML-KEM private key there. The seed derives the whole key pair,
+    // the way AWS-LC's own decoder does. parseMLKEMPrivateKey returns nullptr for every other CHOICE, which
+    // leaves each of them to the verdict d2i_PrivateKey has already reached.
     // TODO [AWS-LC-FIPS 5.0]: drop this raw-key decode path once the FIPS module decodes the seed CHOICE.
     if (result == nullptr && evpType == EVP_PKEY_KEM) {
         EVP_PKEY* mlkem = parseMLKEMPrivateKey(der, derLen);
@@ -250,11 +249,18 @@ static bool skipOptionalField(CBS* cbs, unsigned tag)
 // pins for non-FIPS and experimental-FIPS builds, which spells the optional-field tags differently.
 // Do not relax these checks to match v1.72.0.
 //
-// Two deliberate departures from AWS-LC: the "both" CHOICE is rejected, since AWS-LC has not
-// implemented it in any flavor and accepting it here would mean quietly withdrawing support on the
-// FIPS bump; and trailing bytes after the CHOICE inside the privateKey OCTET STRING are rejected,
-// where kem_priv_decode ignores them. Ignoring them would let caller-controlled data ride along
-// inside an encoding the provider calls well-formed, and would stop getEncoded() round-tripping.
+// Only the seed CHOICE is decoded here. Every AWS-LC ACCP builds against decodes expandedKey in
+// kem_priv_decode, so d2i_PrivateKey answers for that CHOICE first and this parser would only ever
+// see one AWS-LC had already refused. Deciding it here again would withdraw the checks the module
+// applies: mainline validates an expandedKey against the FIPS 203 Section 7.3 hash of its embedded
+// encapsulation key and runs a pairwise consistency test, neither of which a length check repeats.
+//
+// Two deliberate departures from AWS-LC. The "both" CHOICE is rejected, since this parser is
+// deleted once AWS-LC-FIPS decodes ML-KEM itself and accepting the CHOICE here would withdraw
+// support on that bump. Trailing bytes after the CHOICE inside the privateKey OCTET STRING are
+// rejected, where the pinned kem_priv_decode ignores them; ignoring them would let
+// caller-controlled data ride along inside an encoding the provider calls well-formed, and would
+// stop getEncoded() round-tripping.
 //
 // Neither this grammar nor v1.72.0's contains the other, so the flavors are not strictly ordered.
 // That is safe because of the fallover structure in der2EvpPrivateKey: outside regular FIPS a key is
@@ -319,18 +325,7 @@ static EVP_PKEY* parseMLKEMPrivateKey(const unsigned char* der, const int derLen
         }
         return mlkemKeyFromSeed(nid, CBS_data(&seed), CBS_len(&seed));
     }
-    if (CBS_peek_asn1_tag(&priv, CBS_ASN1_OCTETSTRING)) {
-        // expandedKey CHOICE. EVP_PKEY_kem_new_raw_secret_key validates the length against the parameter
-        // set's secret_key_len and returns NULL otherwise (surfaced by der2EvpPrivateKey as a decode
-        // failure), which is the same check kem_priv_decode makes before KEM_KEY_set_raw_secret_key.
-        CBS expanded;
-        // As above, nothing may follow the CHOICE inside the privateKey OCTET STRING.
-        if (!CBS_get_asn1(&priv, &expanded, CBS_ASN1_OCTETSTRING) || CBS_len(&priv) != 0) {
-            return nullptr;
-        }
-        return EVP_PKEY_kem_new_raw_secret_key(nid, CBS_data(&expanded), CBS_len(&expanded));
-    }
-    // Any other tag, the "both" CHOICE included; see the note above the function.
+    // Any other tag, the expandedKey and "both" CHOICEs included; see the note above the function.
     return nullptr;
 }
 
