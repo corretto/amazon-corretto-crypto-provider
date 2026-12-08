@@ -800,7 +800,15 @@ add_jar(
 set_target_properties(tests-code-jar PROPERTIES EXCLUDE_FROM_ALL 1)
 
 # Our tests have some custom resources they rely upon as well. We'll just bundle the whole tests directory
-# to make this easy.
+# to make this easy. Rebuild the jar when any of those resources change. The compiled tests are tracked
+# through tests-code-jar instead. As above, CONFIGURE_DEPENDS needs CMake 3.12.
+if (${CMAKE_VERSION} VERSION_LESS "3.12.0")
+    file(GLOB_RECURSE ACCP_TEST_RESOURCES "tst/*")
+else()
+    file(GLOB_RECURSE ACCP_TEST_RESOURCES CONFIGURE_DEPENDS "tst/*")
+endif()
+list(FILTER ACCP_TEST_RESOURCES EXCLUDE REGEX "\\.java$")
+
 set(TESTS_JAR "${CMAKE_CURRENT_BINARY_DIR}/tests.jar")
 add_custom_command(
     OUTPUT ${TESTS_JAR}
@@ -809,7 +817,7 @@ add_custom_command(
     COMMAND ${CMAKE_COMMAND} -E copy ${TESTS_JAR}.tmp.jar ${TESTS_JAR}
     DEPENDS tests-code-jar
         $<TARGET_PROPERTY:tests-code-jar,JAR_FILE>
-        ${CMAKE_CURRENT_SOURCE_DIR}/tst/com/amazon/corretto/crypto/provider/test/hpke_base_kat.txt
+        ${ACCP_TEST_RESOURCES}
 )
 add_custom_target(tests-jar DEPENDS ${TESTS_JAR})
 set_property(TARGET tests-jar PROPERTY JAR_FILE ${TESTS_JAR})
