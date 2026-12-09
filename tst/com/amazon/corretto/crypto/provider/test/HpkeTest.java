@@ -124,6 +124,17 @@ public class HpkeTest {
     }
   }
 
+  /** ACCP hardcodes the lengths; the test literals come independently from the specifications. */
+  @ParameterizedTest
+  @EnumSource(HpkeTestSuite.class)
+  public void hardcodedSuiteLengthsMatchSpecifications(final HpkeTestSuite suite) throws Throwable {
+    final Object accp = suite.accpSuite();
+    assertEquals(suite.publicKeyLength, sneakyInvoke_int(accp, "publicKeyLength"));
+    assertEquals(suite.seedLength, sneakyInvoke_int(accp, "privateKeyLength"));
+    assertEquals(suite.encLength, sneakyInvoke_int(accp, "encLength"));
+    assertEquals(HpkeTestSuite.AEAD_OVERHEAD, sneakyInvoke_int(accp, "aeadOverhead"));
+  }
+
   @ParameterizedTest
   @EnumSource(HpkeTestSuite.class)
   public void ivParametersAndBlockSize(final HpkeTestSuite suite) throws Exception {

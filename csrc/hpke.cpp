@@ -146,34 +146,10 @@ bool hpke_crypt(raii_env& env,
 
 } // namespace
 
-extern "C" JNIEXPORT jintArray JNICALL Java_com_amazon_corretto_crypto_provider_HpkeSuite_nativeSuiteLengths(
-    JNIEnv* pEnv, jclass, jint kemId, jint kdfId, jint aeadId)
+extern "C" JNIEXPORT jboolean JNICALL Java_com_amazon_corretto_crypto_provider_HpkeSuite_nativeIsAvailable(
+    JNIEnv*, jclass, jint kemId, jint kdfId, jint aeadId)
 {
-    try {
-        raii_env env(pEnv);
-        const HpkeSuiteRow* suite = lookup_suite(kemId, kdfId, aeadId);
-        if (suite == nullptr) {
-            return nullptr;
-        }
-        const EVP_HPKE_KEM* kem = suite->kem();
-        const jint lengths[] = {
-            static_cast<jint>(EVP_HPKE_KEM_public_key_len(kem)),
-            static_cast<jint>(EVP_HPKE_KEM_private_key_len(kem)),
-            static_cast<jint>(EVP_HPKE_KEM_enc_len(kem)),
-            static_cast<jint>(EVP_AEAD_max_overhead(EVP_HPKE_AEAD_aead(suite->aead()))),
-        };
-        const jsize count = sizeof(lengths) / sizeof(lengths[0]);
-        jintArray result = env->NewIntArray(count);
-        if (!result) {
-            throw_java_ex(EX_OOM, "Unable to allocate HPKE length array");
-        }
-        env->SetIntArrayRegion(result, 0, count, lengths);
-        env.rethrow_java_exception();
-        return result;
-    } catch (java_ex& ex) {
-        ex.throw_to_java(pEnv);
-    }
-    return nullptr;
+    return lookup_suite(kemId, kdfId, aeadId) != nullptr ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jlong JNICALL Java_com_amazon_corretto_crypto_provider_HpkePrivateKey_nativeGenerate(

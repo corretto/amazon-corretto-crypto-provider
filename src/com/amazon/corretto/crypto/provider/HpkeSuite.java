@@ -4,10 +4,16 @@ package com.amazon.corretto.crypto.provider;
 
 import java.security.InvalidAlgorithmParameterException;
 
-/** Supported HPKE suites and their availability and lengths in the linked AWS-LC. */
+/**
+ * Supported HPKE suites, their lengths, and their availability in the linked AWS-LC. The lengths
+ * are fixed by the suites' standards: RFC 9180 for the AEAD tag, FIPS 203 and draft-ietf-hpke-pq
+ * for the ML-KEM public key, seed, and encapsulation.
+ */
 enum HpkeSuite {
-  ML_KEM_768_HKDF_SHA256_AES_128_GCM(HpkeSpec.ML_KEM_768_HKDF_SHA256_AES_128_GCM),
-  ML_KEM_1024_HKDF_SHA384_AES_256_GCM(HpkeSpec.ML_KEM_1024_HKDF_SHA384_AES_256_GCM);
+  ML_KEM_768_HKDF_SHA256_AES_128_GCM(
+      HpkeSpec.ML_KEM_768_HKDF_SHA256_AES_128_GCM, 1184, 64, 1088, 16),
+  ML_KEM_1024_HKDF_SHA384_AES_256_GCM(
+      HpkeSpec.ML_KEM_1024_HKDF_SHA384_AES_256_GCM, 1568, 64, 1568, 16);
 
   static {
     // Availability comes from the linked AWS-LC, independently of JDK version and ML-KEM service
@@ -16,37 +22,39 @@ enum HpkeSuite {
     // TODO: drop the FIPS exclusion if AWS-LC-FIPS moves HPKE into the module boundary.
     if (Loader.IS_AVAILABLE && (!Loader.FIPS_BUILD || Loader.EXPERIMENTAL_FIPS_BUILD)) {
       for (final HpkeSuite suite : values()) {
-        final int[] lengths = nativeSuiteLengths(suite.kemId, suite.kdfId, suite.aeadId);
-        if (lengths != null) {
-          suite.available = true;
-          suite.publicKeyLength = lengths[0];
-          suite.privateKeyLength = lengths[1];
-          suite.encLength = lengths[2];
-          suite.aeadOverhead = lengths[3];
-        }
+        suite.available = nativeIsAvailable(suite.kemId, suite.kdfId, suite.aeadId);
       }
     }
   }
 
-  /** The lengths {public key, private key, enc, AEAD overhead}, or null if not provided. */
-  private static native int[] nativeSuiteLengths(int kemId, int kdfId, int aeadId);
+  /** Whether the AWS-LC this library was compiled against provides the suite. */
+  private static native boolean nativeIsAvailable(int kemId, int kdfId, int aeadId);
 
   final int kemId;
   final int kdfId;
   final int aeadId;
   private final HpkeSpec spec;
+  private final int publicKeyLength;
+  private final int privateKeyLength;
+  private final int encLength;
+  private final int aeadOverhead;
   // Written once, by the static initializer above, and only for available suites.
   private boolean available;
-  private int publicKeyLength;
-  private int privateKeyLength;
-  private int encLength;
-  private int aeadOverhead;
 
-  HpkeSuite(final HpkeSpec spec) {
+  HpkeSuite(
+      final HpkeSpec spec,
+      final int publicKeyLength,
+      final int privateKeyLength,
+      final int encLength,
+      final int aeadOverhead) {
     this.spec = spec;
     this.kemId = spec.kem_id();
     this.kdfId = spec.kdf_id();
     this.aeadId = spec.aead_id();
+    this.publicKeyLength = publicKeyLength;
+    this.privateKeyLength = privateKeyLength;
+    this.encLength = encLength;
+    this.aeadOverhead = aeadOverhead;
   }
 
   boolean isAvailable() {
