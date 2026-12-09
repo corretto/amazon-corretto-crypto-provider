@@ -12,7 +12,26 @@
 #include <string>
 #include <vector>
 
-// A fake JNIEnv for native tests that borrow Java byte arrays.
+// A fake JNIEnv for native tests of code that reads, writes, borrows, or throws through JNI, without starting a JVM.
+//
+// Usage: declare a `FakeJni jni;` and pass `&jni` wherever a JNIEnv* is expected, or wrap it in a raii_env. Pass
+// `&array` for a `FakeArray array(len);` wherever a jbyteArray is expected. Arrays that the code under test creates
+// with NewByteArray are owned by `jni.arrays`. Assert on the counters (`reads`, `writes`, `acquisitions`,
+// `new_arrays`, `exception_checks`) and on the recorded `releases`, `commits`, and `acquired` arrays.
+//
+// Fault injection and observation:
+//  - FakeArray::copied makes GetPrimitiveArrayCritical hand out a copy, as a JVM may; the default is to pin the bytes.
+//  - FakeArray::fail makes acquiring the array fail, and FakeJni::fail_new makes NewByteArray return null.
+//  - FakeArray::release_mode and FakeArray::cleansed record how a copy was released and whether it was zero by then.
+//  - FindClass and ThrowNew record `exception_name`, `exception_message`, and `exception_pending`.
+//
+// Every JNI call except releasing a critical array asserts that no critical region is active, which is the JNI rule
+// that code between Get/ReleasePrimitiveArrayCritical may not call back into the JVM.
+//
+// Limits: only byte arrays and the calls assigned in the constructor exist. Every other JNI function is a null
+// pointer, so calling one crashes the test; assign it there when a test needs it. There is a single exception class
+// (a later FindClass overwrites `exception_name`), nothing clears `exception_pending` except the test, and the fake
+// is not thread safe.
 struct FakeArray : _jbyteArray {
     std::vector<uint8_t> bytes;
     std::vector<uint8_t> copy;
