@@ -200,8 +200,6 @@ It produces [`HpkePublicKey`](./src/com/amazon/corretto/crypto/provider/HpkePubl
 [`HpkePrivateKey`](./src/com/amazon/corretto/crypto/provider/HpkePrivateKey.java), bound to the whole
 suite; see [`HpkeKey`](./src/com/amazon/corretto/crypto/provider/HpkeKey.java) for encodings.
 Do not reuse keys across ML-KEM and HPKE.
-For independent messages, [`HpkeUtils`](./src/com/amazon/corretto/crypto/utils/HpkeUtils.java) provides
-`seal` and `open` with `enc || ciphertext` framing and explicit ACCP selection.
 
 For a Cipher context, pass the sender's `getIV()` encapsulation to the recipient's
 `withEncapsulation(enc)`. Messages are buffered until `doFinal` and must be opened in order.
