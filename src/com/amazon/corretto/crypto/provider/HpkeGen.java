@@ -20,14 +20,12 @@ class HpkeGen extends KeyPairGeneratorSpi {
 
   /**
    * HPKE key sizes are fixed by the suite, so a suite can't be selected by key size. Per the {@code
-   * KeyPairGenerator.initialize(int, SecureRandom)} contract, such a request is rejected with
-   * {@code InvalidParameterException}. As for ML-KEM, a keysize of -1 is accepted as a no-op.
+   * KeyPairGenerator.initialize(int, SecureRandom)} contract, every such request is rejected with
+   * {@code InvalidParameterException}.
    */
   @Override
   public void initialize(final int keysize, final SecureRandom random) {
-    if (keysize != -1) {
-      throw new InvalidParameterException("HPKE key generation requires an HpkeSpec");
-    }
+    throw new InvalidParameterException("HPKE key generation requires an HpkeSpec");
   }
 
   /**

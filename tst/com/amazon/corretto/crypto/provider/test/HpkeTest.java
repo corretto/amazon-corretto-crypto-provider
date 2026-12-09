@@ -900,7 +900,7 @@ public class HpkeTest {
     final KeyPairGenerator kpg = generator();
     assertThrows(IllegalStateException.class, kpg::generateKeyPair);
     assertThrows(InvalidParameterException.class, () -> kpg.initialize(256));
-    kpg.initialize(-1, new SecureRandom());
+    assertThrows(InvalidParameterException.class, () -> kpg.initialize(-1, new SecureRandom()));
     assertThrows(
         InvalidAlgorithmParameterException.class,
         () -> kpg.initialize(new IvParameterSpec(new byte[16])));
