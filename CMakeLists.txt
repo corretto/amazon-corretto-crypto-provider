@@ -942,6 +942,24 @@ add_custom_target(check-recursive-init
 
     DEPENDS accp-jar tests-jar)
 
+set(SMALL_STACK_TEST_COMMAND
+    ${TEST_JAVA_EXECUTABLE}
+        ${COVERAGE_ARGUMENTS}
+        ${TEST_FIPS_PROPERTY}
+        -cp $<TARGET_PROPERTY:accp-jar,JAR_FILE>:$<TARGET_PROPERTY:tests-jar,JAR_FILE>:${TEST_CLASSPATH}
+        ${EXTERNAL_LIB_PROPERTY}
+        -Dcom.amazon.corretto.crypto.provider.inTestSuite=hunter2
+        -Dtest.data.dir=${TEST_DATA_DIR}
+        ${TEST_JAVA_ARGS}
+        com.amazon.corretto.crypto.provider.test.SmallStackInitializationTest)
+
+add_custom_target(check-small-stack
+    COMMAND ${SMALL_STACK_TEST_COMMAND}
+    COMMAND ${SMALL_STACK_TEST_COMMAND}
+    COMMAND ${SMALL_STACK_TEST_COMMAND}
+
+    DEPENDS accp-jar tests-jar)
+
 if (TEST_JAVA_MAJOR_VERSION VERSION_GREATER 11)
     set(INSTALL_PROPERTY_FILE ${ORIG_SRCROOT}/etc/amazon-corretto-crypto-provider-jdk15.security)
 else()
@@ -1023,6 +1041,7 @@ add_custom_target(check-junit-edKeyFactory
 
 set(check_targets
     check-recursive-init
+    check-small-stack
     check-install-via-properties
     check-install-via-properties-with-debug
     check-junit

@@ -9,6 +9,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 import java.util.function.Supplier;
 import java.util.logging.Logger;
@@ -127,10 +129,33 @@ class SelfTestSuite {
   static native boolean awsLcSelfTestsPassed();
 
   static SelfTestResult runAwsLcSelfTests() {
-    if (awsLcSelfTestsPassed()) {
-      return SelfTestResult.PASS_RESULT;
+    final FutureTask<Boolean> task = new FutureTask<>(SelfTestSuite::awsLcSelfTestsPassed);
+    final Thread thread = new Thread(null, task, "ACCP-AWS-LC-SelfTest", 1 << 20);
+    thread.setDaemon(true);
+    try {
+      thread.start();
+    } catch (OutOfMemoryError e) {
+      task.run();
     }
-    return new SelfTestResult(new AssertionError("AWS_LC_SELF_TESTS did not pass."));
+    boolean interrupted = false;
+    try {
+      while (true) {
+        try {
+          if (task.get()) {
+            return SelfTestResult.PASS_RESULT;
+          }
+          return new SelfTestResult(new AssertionError("AWS_LC_SELF_TESTS did not pass."));
+        } catch (InterruptedException e) {
+          interrupted = true;
+        }
+      }
+    } catch (ExecutionException e) {
+      return new SelfTestResult(e.getCause());
+    } finally {
+      if (interrupted) {
+        Thread.currentThread().interrupt();
+      }
+    }
   }
 
   static final SelfTestSuite.SelfTest AWS_LC_SELF_TESTS =
