@@ -34,6 +34,7 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.NoSuchAlgorithmException;
 import java.security.PrivateKey;
+import java.security.Provider;
 import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.security.spec.AlgorithmParameterSpec;
@@ -1035,15 +1036,63 @@ public class HpkeTest {
     assertNotEquals(SUITE, SUITE.withEncapsulation(new byte[0]));
   }
 
-  @Test
-  public void rejectsJdkHpkeParameterSpec() throws Exception {
-    final Class<?> cls;
+  private static Class<?> jdkSpecClassOrSkip() {
     try {
-      cls = Class.forName(JDK_SPEC_CLASS);
+      return Class.forName(JDK_SPEC_CLASS);
     } catch (final ClassNotFoundException ex) {
       assumeTrue(false, JDK_SPEC_CLASS + " requires JDK 26+");
-      return;
+      throw new AssertionError("unreachable");
     }
+  }
+
+  /**
+   * ACCP registers the Cipher under JDK 26's name {@code HPKE} but only for {@link HpkeKey}, so the
+   * JCA never offers it a JDK key. The JCA decides this from the service's key classes.
+   */
+  @Test
+  public void serviceAcceptsOnlyHpkeKeys() throws Exception {
+    final HpkeTestSuite suite = anyAvailableSuite();
+    final KeyPair hpke = suite.generateKeyPair();
+    final KeyPairGenerator ecGen = KeyPairGenerator.getInstance("EC", "SunEC");
+    ecGen.initialize(256);
+    final KeyPair jdk = ecGen.generateKeyPair();
+
+    final Provider.Service service = NATIVE_PROVIDER.getService("Cipher", "HPKE");
+    assertTrue(service.supportsParameter(hpke.getPublic()));
+    assertTrue(service.supportsParameter(hpke.getPrivate()));
+    assertFalse(service.supportsParameter(jdk.getPublic()));
+    assertFalse(service.supportsParameter(jdk.getPrivate()));
+
+    // Used by name, ACCP refuses a JDK key as well.
+    assertThrows(
+        InvalidKeyException.class,
+        () -> cipher().init(Cipher.ENCRYPT_MODE, jdk.getPublic(), suite.spec()));
+    assertThrows(
+        InvalidKeyException.class,
+        () -> cipher().init(Cipher.DECRYPT_MODE, jdk.getPrivate(), suite.spec()));
+  }
+
+  /** The other side of {@link #serviceAcceptsOnlyHpkeKeys}: SunJCE takes the JDK key and spec. */
+  @Test
+  public void sunJceHandlesJdkKeyAndSpec() throws Exception {
+    final Class<?> cls = jdkSpecClassOrSkip();
+    final KeyPair x25519 = KeyPairGenerator.getInstance("X25519", "SunEC").generateKeyPair();
+    final AlgorithmParameterSpec jdkSpec =
+        (AlgorithmParameterSpec)
+            cls.getMethod("of", int.class, int.class, int.class)
+                .invoke(
+                    null,
+                    cls.getField("KEM_DHKEM_X25519_HKDF_SHA256").getInt(null),
+                    cls.getField("KDF_HKDF_SHA256").getInt(null),
+                    cls.getField("AEAD_AES_128_GCM").getInt(null));
+    final Cipher sunJce = Cipher.getInstance("HPKE", "SunJCE");
+    sunJce.init(Cipher.ENCRYPT_MODE, x25519.getPublic(), jdkSpec);
+    assertEquals("SunJCE", sunJce.getProvider().getName());
+  }
+
+  @Test
+  public void rejectsJdkHpkeParameterSpec() throws Exception {
+    final Class<?> cls = jdkSpecClassOrSkip();
     final HpkeTestSuite suite = anyAvailableSuite();
     final AlgorithmParameterSpec jdkSpec =
         (AlgorithmParameterSpec)
