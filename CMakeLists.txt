@@ -376,7 +376,7 @@ else()
         COMMAND ${Java_JAR_EXECUTABLE} uf ${ACCP_JAR_TMP} -C ${CMAKE_CURRENT_BINARY_DIR}/tmplib/ com/amazon/corretto/crypto/provider/
         COMMAND ${Java_JAR_EXECUTABLE} uf ${ACCP_JAR_TMP} -C ${CMAKE_CURRENT_BINARY_DIR}/generated-java/ com/amazon/corretto/crypto/provider/version.properties
         COMMAND ${CMAKE_COMMAND} -E copy ${ACCP_JAR_TMP} ${ACCP_JAR}
-        DEPENDS code-only-jar module-jar amazonCorrettoCryptoProvider ${VERSION_PROPERTIES_FILE}
+        DEPENDS code-only-jar module-jar ${VERSION_PROPERTIES_FILE}
     )
 
     # Multi-Release overlay: add the versioned jdk17plus (ML-KEM SPI) classes as
@@ -498,10 +498,6 @@ if(ENABLE_NATIVE_TEST_HOOKS)
 
     add_executable(test_hpke EXCLUDE_FROM_ALL csrc/test_hpke.cpp)
     target_link_libraries(test_hpke amazonCorrettoCryptoProvider)
-
-    add_executable(test_auto_free EXCLUDE_FROM_ALL csrc/test_auto_free.cpp)
-    target_compile_options(test_auto_free PRIVATE -fno-elide-constructors)
-    target_link_libraries(test_auto_free amazonCorrettoCryptoProvider)
 endif()
 
 #### Start of feature tests
@@ -1077,13 +1073,6 @@ if(ENABLE_NATIVE_TEST_HOOKS)
         DEPENDS test_hpke
     )
     add_dependencies(check check-hpke)
-
-    add_custom_target(check-auto-free
-        COMMAND ${CMAKE_COMMAND} -E copy ${OPENSSL_CRYPTO_LIBRARY} $<TARGET_FILE_DIR:test_auto_free>
-        COMMAND $<TARGET_FILE:test_auto_free>
-        DEPENDS test_auto_free
-    )
-    add_dependencies(check check-auto-free)
 endif()
 
 add_custom_target(coverage

@@ -35,7 +35,7 @@
 #define OPENSSL_auto(name)                                                                                             \
     class CLASSNAME(name) {                                                                                            \
     private:                                                                                                           \
-        name* PTR_NAME(name) = nullptr;                                                                                \
+        name* PTR_NAME(name);                                                                                          \
         void move(CLASSNAME(name) & other) { set(other.take()); }                                                      \
                                                                                                                        \
     public:                                                                                                            \
