@@ -927,6 +927,8 @@ public class HpkeTest {
         HpkePrivateKey.fromEncoded(suite.namedSpec(), live.getEncoded());
     final int hash = destroyed.hashCode();
     assertEquals(live.hashCode(), hash);
+    // The hash comes from the public key, not the seed.
+    assertEquals(live.getPublicKey().hashCode(), hash);
     destroyed.destroy();
     assertTrue(destroyed.isDestroyed());
     // The hash is cached once computed; everything else that needs the seed throws.

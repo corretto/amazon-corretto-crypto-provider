@@ -166,8 +166,9 @@ public final class HpkePrivateKey extends HpkeKey implements PrivateKey, Destroy
   }
 
   /**
-   * Returns a hash of the seed, as {@code EvpKey} does for other private keys. The hash is computed
-   * on first use and cached, so it stays available after destruction once computed.
+   * Returns the hash of the matching {@link HpkePublicKey}. Equal seeds give equal public keys, so
+   * this is consistent with {@link #equals}, and no value derived from the seed is kept. The hash
+   * is computed on first use and cached, so it stays available after destruction once computed.
    *
    * @throws IllegalStateException if this key was destroyed before its hash was first computed
    */
@@ -178,12 +179,7 @@ public final class HpkePrivateKey extends HpkeKey implements PrivateKey, Destroy
       synchronized (this) {
         result = cachedHashCode;
         if (result == null) {
-          final byte[] seed = getEncoded();
-          try {
-            result = Arrays.hashCode(seed);
-          } finally {
-            Arrays.fill(seed, (byte) 0);
-          }
+          result = getPublicKey().hashCode();
           cachedHashCode = result;
         }
       }
