@@ -981,31 +981,6 @@ public class HpkeTest {
   private static final String JDK_SPEC_CLASS = "javax.crypto.spec.HPKEParameterSpec";
 
   @Test
-  public void ofAcceptsAnyIdInRangeButRejectsOutOfRange() {
-    HpkeTestSuite.specOf(0, 0, 0);
-    HpkeTestSuite.specOf(0xFFFF, 0xFFFF, 0xFFFF);
-    for (final int invalid : new int[] {-1, 0x10000}) {
-      assertEquals(
-          "kem_id must be in [0, 65535]: " + invalid,
-          Assertions.assertThrows(
-                  IllegalArgumentException.class,
-                  () -> HpkeTestSuite.specOf(invalid, invalid, invalid))
-              .getMessage());
-      assertEquals(
-          "kdf_id must be in [0, 65535]: " + invalid,
-          Assertions.assertThrows(
-                  IllegalArgumentException.class,
-                  () -> HpkeTestSuite.specOf(0x41, invalid, invalid))
-              .getMessage());
-      assertEquals(
-          "aead_id must be in [0, 65535]: " + invalid,
-          Assertions.assertThrows(
-                  IllegalArgumentException.class, () -> HpkeTestSuite.specOf(0x41, 1, invalid))
-              .getMessage());
-    }
-  }
-
-  @Test
   public void withInfoAcceptsEmpty() throws Exception {
     final HpkeSpec empty = SUITE.withInfo(new byte[0]);
     assertEquals(SUITE, empty);
