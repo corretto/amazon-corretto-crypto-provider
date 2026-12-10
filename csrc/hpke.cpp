@@ -56,10 +56,10 @@ void free_hpke_ctx(EVP_HPKE_CTX* ctx)
 
 typedef std::unique_ptr<EVP_HPKE_CTX, decltype(&free_hpke_ctx)> HpkeCtxPtr;
 
-// The setup calls take only the peer's key or encapsulation as untrusted input, so a failure is reported by call
-// site as an invalid key or parameter, not by which error AWS-LC queued. The AWS-LC error stays in the message.
-// This is deliberate even for a rare internal failure (such as a DRBG or allocation failure during encapsulation),
-// which then also surfaces as an invalid key or parameter.
+// The setup calls and the public-key check take only the peer's key or encapsulation as untrusted input, so a failure
+// is reported by call site as an invalid key or parameter, not by which error AWS-LC queued. The AWS-LC error stays in
+// the message. This is deliberate even for a rare internal failure (such as a DRBG or allocation failure during
+// encapsulation), which then also surfaces as an invalid key or parameter.
 java_ex setup_failure(const char* ex_class, const char* description)
 {
     return java_ex(ex_class, std::string(description) + ": " + opensslErrorWithDefault("no AWS-LC error reported"));
@@ -232,6 +232,36 @@ extern "C" JNIEXPORT void JNICALL Java_com_amazon_corretto_crypto_provider_HpkeP
     JNIEnv*, jclass, jlong keyPtr)
 {
     EVP_HPKE_KEY_free(reinterpret_cast<EVP_HPKE_KEY*>(keyPtr));
+}
+
+// Runs the same FIPS 203 encapsulation-key check that sender setup runs, without encapsulating.
+extern "C" JNIEXPORT void JNICALL Java_com_amazon_corretto_crypto_provider_HpkePublicKey_nativeCheck(
+    JNIEnv* pEnv, jclass, jint kemId, jint kdfId, jint aeadId, jbyteArray publicKeyArray)
+{
+    try {
+        raii_env env(pEnv);
+        const HpkeSuiteRow* suite = find_suite(kemId, kdfId, aeadId);
+        java_buffer pubBuf = java_buffer::from_array(env, publicKeyArray);
+        uint8_t pub[EVP_HPKE_MAX_PUBLIC_KEY_LENGTH];
+        if (pubBuf.len() != EVP_HPKE_KEM_public_key_len(suite->kem())) {
+            throw_java_ex(EX_INVALID_KEY, "Invalid HPKE public key length");
+        }
+        pubBuf.get_bytes(env, pub, 0, pubBuf.len());
+        // Report only errors from this check.
+        ERR_clear_error();
+        EVP_PKEY_auto key = EVP_PKEY_auto::from(EVP_PKEY_kem_new_raw_public_key(suite->kem_nid, pub, pubBuf.len()));
+        if (!key.isInitialized()) {
+            throw setup_failure(EX_INVALID_KEY, "Invalid HPKE public key");
+        }
+        EVP_PKEY_CTX_auto ctx = EVP_PKEY_CTX_auto::from(EVP_PKEY_CTX_new(key, nullptr));
+        CHECK_OPENSSL(ctx.isInitialized());
+        // On a public-only KEM key this runs only the encapsulation-key check.
+        if (EVP_PKEY_public_check(ctx) != 1) {
+            throw setup_failure(EX_INVALID_KEY, "Invalid HPKE public key");
+        }
+    } catch (java_ex& ex) {
+        ex.throw_to_java(pEnv);
+    }
 }
 
 extern "C" JNIEXPORT jlong JNICALL Java_com_amazon_corretto_crypto_provider_HpkeCipher_nativeSetupSender(JNIEnv* pEnv,

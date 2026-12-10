@@ -300,6 +300,68 @@ void test_hpke_setup_failures()
     }
 }
 
+// The public-key check accepts what sender setup accepts and rejects what it rejects, without encapsulating.
+void test_hpke_public_key_check()
+{
+    for (const HpkeSuiteRow* suite = kHpkeSuites; suite->kem != nullptr; ++suite) {
+        const size_t public_len = EVP_HPKE_KEM_public_key_len(suite->kem());
+        const size_t enc_len = EVP_HPKE_KEM_enc_len(suite->kem());
+
+        FakeJni setup_jni;
+        FakeArray seed(64);
+        const jlong key_ptr = Java_com_amazon_corretto_crypto_provider_HpkePrivateKey_nativeImport(
+            &setup_jni, nullptr, suite->kem_id, suite->kdf_id, suite->aead_id, &seed);
+        EVP_HPKE_KEY_auto key = EVP_HPKE_KEY_auto::from(reinterpret_cast<EVP_HPKE_KEY*>(key_ptr));
+        TEST_ASSERT(!setup_jni.exception_pending && key.isInitialized());
+        if (!key.isInitialized()) {
+            return;
+        }
+        FakeArray valid_public(0);
+        {
+            jbyteArray encoded = Java_com_amazon_corretto_crypto_provider_HpkePrivateKey_nativeGetPublicKey(
+                &setup_jni, nullptr, key_ptr);
+            TEST_ASSERT(encoded != nullptr);
+            valid_public.bytes = static_cast<FakeArray*>(encoded)->bytes;
+        }
+
+        FakeJni ok_jni;
+        Java_com_amazon_corretto_crypto_provider_HpkePublicKey_nativeCheck(
+            &ok_jni, nullptr, suite->kem_id, suite->kdf_id, suite->aead_id, &valid_public);
+        TEST_ASSERT(!ok_jni.exception_pending);
+
+        // Coefficient 0 equal to q (3329) fails the FIPS 203 modulus check, as does an all-0xFF key.
+        FakeArray coeff_q(0);
+        coeff_q.bytes = valid_public.bytes;
+        coeff_q.bytes[0] = 0x01;
+        coeff_q.bytes[1] = static_cast<uint8_t>((coeff_q.bytes[1] & 0xF0) | 0x0D);
+        FakeArray all_ff(public_len);
+        std::fill(all_ff.bytes.begin(), all_ff.bytes.end(), 0xFF);
+        for (FakeArray* bad : { &coeff_q, &all_ff }) {
+            FakeJni jni;
+            Java_com_amazon_corretto_crypto_provider_HpkePublicKey_nativeCheck(
+                &jni, nullptr, suite->kem_id, suite->kdf_id, suite->aead_id, bad);
+            TEST_ASSERT(jni.exception_pending && jni.exception_name == EX_INVALID_KEY);
+            TEST_ASSERT(jni.exception_message.find("Invalid HPKE public key: error:") == 0);
+
+            // Sender setup rejects the same key.
+            FakeJni setup_fail_jni;
+            FakeArray info(0);
+            FakeArray enc_out(enc_len);
+            const jlong ctx = Java_com_amazon_corretto_crypto_provider_HpkeCipher_nativeSetupSender(
+                &setup_fail_jni, nullptr, suite->kem_id, suite->kdf_id, suite->aead_id, bad, &info, &enc_out);
+            TEST_ASSERT(ctx == 0 && setup_fail_jni.exception_name == EX_INVALID_KEY);
+        }
+
+        for (size_t len : { size_t(0), public_len - 1, public_len + 1 }) {
+            FakeJni jni;
+            FakeArray bad_len(len);
+            Java_com_amazon_corretto_crypto_provider_HpkePublicKey_nativeCheck(
+                &jni, nullptr, suite->kem_id, suite->kdf_id, suite->aead_id, &bad_len);
+            TEST_ASSERT(jni.exception_pending && jni.exception_name == EX_INVALID_KEY);
+        }
+    }
+}
+
 } // namespace
 
 int main()
@@ -309,5 +371,6 @@ int main()
     RUNTEST(test_hpke_acquisition_failure);
     RUNTEST(test_hpke_seed_conversion);
     RUNTEST(test_hpke_setup_failures);
+    RUNTEST(test_hpke_public_key_check);
     END_TEST();
 }

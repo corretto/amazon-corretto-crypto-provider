@@ -193,23 +193,6 @@ class HpkeCipher extends CipherSpi {
     }
   }
 
-  /**
-   * Uses sender setup to keep import validation identical to {@code init}.
-   *
-   * @throws InvalidKeyException if AWS-LC rejects {@code publicKey}
-   */
-  static void checkPublicKey(final HpkeSuite suite, final byte[] publicKey)
-      throws InvalidKeyException {
-    nativeFreeContext(
-        nativeSetupSender(
-            suite.kemId,
-            suite.kdfId,
-            suite.aeadId,
-            publicKey,
-            Utils.EMPTY_ARRAY,
-            new byte[suite.encLength()]));
-  }
-
   /** Takes ownership of a native context, freeing it if the wrapper cannot be created. */
   private static NativeContext wrap(final long ptr) {
     try {

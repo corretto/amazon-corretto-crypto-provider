@@ -14,6 +14,10 @@ import java.util.Arrays;
 public final class HpkePublicKey extends HpkeKey implements PublicKey {
   private static final long serialVersionUID = 1;
 
+  /** Runs the encapsulation-key check that sender setup runs, without encapsulating. */
+  private static native void nativeCheck(int kemId, int kdfId, int aeadId, byte[] publicKey)
+      throws InvalidKeyException;
+
   private final byte[] publicKey;
 
   /** Takes ownership of {@code publicKey}; callers must not modify it afterwards. */
@@ -45,7 +49,7 @@ public final class HpkePublicKey extends HpkeKey implements PublicKey {
     }
     // Check the copy that is stored, so a caller changing raw meanwhile cannot slip a bad key in.
     final byte[] copy = raw.clone();
-    HpkeCipher.checkPublicKey(s, copy);
+    nativeCheck(s.kemId, s.kdfId, s.aeadId, copy);
     return new HpkePublicKey(s, copy);
   }
 
