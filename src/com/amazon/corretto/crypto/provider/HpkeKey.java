@@ -14,8 +14,8 @@ import java.security.Key;
 /**
  * Base class for ACCP's HPKE recipient public and private keys.
  *
- * <p>Keys are bound to a whole suite (KEM, KDF and AEAD). {@link #parameterSpec()} returns its
- * named constant; the Cipher requires the same suite.
+ * <p>Keys are bound to a whole suite (KEM, KDF and AEAD), named by an {@link HpkeSpec} constant;
+ * the Cipher requires the same suite.
  *
  * <p>The HPKE Cipher accepts only {@link HpkePublicKey} and {@link HpkePrivateKey}; other ciphers
  * reject these keys.
@@ -48,29 +48,10 @@ public abstract class HpkeKey implements Key {
     Utils.requireNonNull(spec, "spec must not be null");
     Loader.checkNativeLibraryAvailability();
     try {
-      return HpkeSuite.require(spec.kem_id(), spec.kdf_id(), spec.aead_id());
+      return HpkeSuite.require(spec.kemId(), spec.kdfId(), spec.aeadId());
     } catch (final InvalidAlgorithmParameterException ex) {
       throw new InvalidKeyException(ex.getMessage(), ex);
     }
-  }
-
-  /**
-   * Returns the named {@link HpkeSpec} constant for this key's suite (base mode, empty {@code
-   * info}, no encapsulation), e.g. for {@code key.parameterSpec().withEncapsulation(enc)}.
-   *
-   * @return this key's suite parameters
-   */
-  public final HpkeSpec parameterSpec() {
-    return suite.spec();
-  }
-
-  /**
-   * Returns this suite's KEM encapsulation length in bytes for framing {@code enc} and ciphertext.
-   *
-   * @return the encapsulation length in bytes
-   */
-  public final int encapsulationLength() {
-    return suite.encLength();
   }
 
   /** Returns {@code "HPKE"}. */

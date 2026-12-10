@@ -127,7 +127,7 @@ class HpkeCipher extends CipherSpi {
       if (opmode != Cipher.ENCRYPT_MODE && opmode != Cipher.DECRYPT_MODE) {
         throw new UnsupportedOperationException("HPKE supports only ENCRYPT_MODE and DECRYPT_MODE");
       }
-      final HpkeSuite suite = HpkeSuite.require(spec.kem_id(), spec.kdf_id(), spec.aead_id());
+      final HpkeSuite suite = HpkeSuite.require(spec.kemId(), spec.kdfId(), spec.aeadId());
       final boolean sender = opmode == Cipher.ENCRYPT_MODE;
       if (sender && !(key instanceof HpkePublicKey)) {
         throw new InvalidKeyException("HPKE ENCRYPT_MODE requires the recipient's public key");
@@ -151,7 +151,7 @@ class HpkeCipher extends CipherSpi {
                 + HpkeSuite.describe(
                     hpkeKey.suite().kemId, hpkeKey.suite().kdfId, hpkeKey.suite().aeadId)
                 + " but the spec names "
-                + HpkeSuite.describe(spec.kem_id(), spec.kdf_id(), spec.aead_id()));
+                + HpkeSuite.describe(spec.kemId(), spec.kdfId(), spec.aeadId()));
       }
       if (!sender && enc.length != suite.encLength()) {
         throw new InvalidAlgorithmParameterException(

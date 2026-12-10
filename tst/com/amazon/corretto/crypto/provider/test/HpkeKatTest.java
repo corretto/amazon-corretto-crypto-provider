@@ -148,11 +148,7 @@ public class HpkeKatTest {
     final HpkePrivateKey skR = HpkePrivateKey.fromEncoded(v.suite.namedSpec(), v.skRm);
     final Cipher recipient = Cipher.getInstance("HPKE", NATIVE_PROVIDER);
     recipient.init(
-        Cipher.DECRYPT_MODE,
-        skR,
-        HpkeSpec.of(v.suite.kemId, v.suite.kdfId, v.suite.aeadId)
-            .withInfo(v.info)
-            .withEncapsulation(v.enc));
+        Cipher.DECRYPT_MODE, skR, v.suite.spec().withInfo(v.info).withEncapsulation(v.enc));
     for (int i = 0; i < ENCRYPTIONS; i++) {
       recipient.updateAAD(v.aad[i]);
       assertArrayEquals(v.pt[i], recipient.doFinal(v.ct[i]), "encryption " + i);
@@ -473,12 +469,10 @@ public class HpkeKatTest {
     private final byte[] suiteId;
 
     BcReference(final HpkeTestSuite suite) {
-      kem =
-          suite.kemId == HpkeSpec.KEM_ML_KEM_768
-              ? MLKEMParameters.ml_kem_768
-              : MLKEMParameters.ml_kem_1024;
-      hash = suite.kdfId == HpkeSpec.KDF_HKDF_SHA256 ? "SHA256" : "SHA384";
-      keyLength = suite.aeadId == HpkeSpec.AEAD_AES_128_GCM ? 16 : 32;
+      kem = suite.kemId == 0x0041 ? MLKEMParameters.ml_kem_768 : MLKEMParameters.ml_kem_1024;
+      // RFC 9180 KDF 0x0001 is HKDF-SHA256 and AEAD 0x0001 is AES-128-GCM.
+      hash = suite.kdfId == 0x0001 ? "SHA256" : "SHA384";
+      keyLength = suite.aeadId == 0x0001 ? 16 : 32;
       suiteId =
           concat(
               ascii("HPKE"), i2osp(suite.kemId, 2), i2osp(suite.kdfId, 2), i2osp(suite.aeadId, 2));

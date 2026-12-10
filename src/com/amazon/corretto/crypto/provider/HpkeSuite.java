@@ -48,9 +48,9 @@ enum HpkeSuite {
       final int encLength,
       final int aeadOverhead) {
     this.spec = spec;
-    this.kemId = spec.kem_id();
-    this.kdfId = spec.kdf_id();
-    this.aeadId = spec.aead_id();
+    this.kemId = spec.kemId();
+    this.kdfId = spec.kdfId();
+    this.aeadId = spec.aeadId();
     this.publicKeyLength = publicKeyLength;
     this.privateKeyLength = privateKeyLength;
     this.encLength = encLength;

@@ -42,7 +42,7 @@ class HpkeGen extends KeyPairGeneratorSpi {
       throws InvalidAlgorithmParameterException {
     suite = null;
     final HpkeSpec spec = HpkeSpec.from(params);
-    suite = HpkeSuite.require(spec.kem_id(), spec.kdf_id(), spec.aead_id());
+    suite = HpkeSuite.require(spec.kemId(), spec.kdfId(), spec.aeadId());
   }
 
   /**

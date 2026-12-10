@@ -134,6 +134,8 @@ public class HpkeTest {
     assertEquals(suite.seedLength, sneakyInvoke_int(accp, "privateKeyLength"));
     assertEquals(suite.encLength, sneakyInvoke_int(accp, "encLength"));
     assertEquals(HpkeTestSuite.AEAD_OVERHEAD, sneakyInvoke_int(accp, "aeadOverhead"));
+    // The literal ids name the same suite as ACCP's constant.
+    assertEquals(suite.namedSpec(), suite.spec());
   }
 
   @ParameterizedTest
@@ -265,21 +267,21 @@ public class HpkeTest {
     for (final HpkeSpec spec :
         new HpkeSpec[] {
           // Valid RFC 9180 suites with classical KEMs, which ACCP does not offer.
-          HpkeSpec.of(0x0020, 0x0001, 0x0001),
-          HpkeSpec.of(0x0010, 0x0001, 0x0001),
+          HpkeTestSuite.specOf(0x0020, 0x0001, 0x0001),
+          HpkeTestSuite.specOf(0x0010, 0x0001, 0x0001),
           // Curated KEMs with another KDF or AEAD.
-          HpkeSpec.of(0x0041, 0x0002, 0x0002),
-          HpkeSpec.of(0x0042, 0x0001, 0x0001),
+          HpkeTestSuite.specOf(0x0041, 0x0002, 0x0002),
+          HpkeTestSuite.specOf(0x0042, 0x0001, 0x0001),
           // Export-only AEAD.
-          HpkeSpec.of(0x0041, 0x0001, 0xFFFF),
+          HpkeTestSuite.specOf(0x0041, 0x0001, 0xFFFF),
           // An ML-KEM KEM id that ACCP does not curate.
-          HpkeSpec.of(0x0040, 0x0001, 0x0001),
+          HpkeTestSuite.specOf(0x0040, 0x0001, 0x0001),
         }) {
       assertThrows(
           InvalidAlgorithmParameterException.class,
           () -> cipher().init(Cipher.ENCRYPT_MODE, kp.getPublic(), spec));
     }
-    final HpkeSpec uncurated = HpkeSpec.of(0x0040, 0x0001, 0x0001);
+    final HpkeSpec uncurated = HpkeTestSuite.specOf(0x0040, 0x0001, 0x0001);
     assertThrows(
         InvalidAlgorithmParameterException.class,
         () -> KeyPairGenerator.getInstance("HPKE", NATIVE_PROVIDER).initialize(uncurated));
@@ -963,23 +965,25 @@ public class HpkeTest {
 
   @Test
   public void ofAcceptsAnyIdInRangeButRejectsOutOfRange() {
-    HpkeSpec.of(0, 0, 0);
-    HpkeSpec.of(0xFFFF, 0xFFFF, 0xFFFF);
+    HpkeTestSuite.specOf(0, 0, 0);
+    HpkeTestSuite.specOf(0xFFFF, 0xFFFF, 0xFFFF);
     for (final int invalid : new int[] {-1, 0x10000}) {
       assertEquals(
           "kem_id must be in [0, 65535]: " + invalid,
           Assertions.assertThrows(
-                  IllegalArgumentException.class, () -> HpkeSpec.of(invalid, invalid, invalid))
+                  IllegalArgumentException.class,
+                  () -> HpkeTestSuite.specOf(invalid, invalid, invalid))
               .getMessage());
       assertEquals(
           "kdf_id must be in [0, 65535]: " + invalid,
           Assertions.assertThrows(
-                  IllegalArgumentException.class, () -> HpkeSpec.of(0x41, invalid, invalid))
+                  IllegalArgumentException.class,
+                  () -> HpkeTestSuite.specOf(0x41, invalid, invalid))
               .getMessage());
       assertEquals(
           "aead_id must be in [0, 65535]: " + invalid,
           Assertions.assertThrows(
-                  IllegalArgumentException.class, () -> HpkeSpec.of(0x41, 1, invalid))
+                  IllegalArgumentException.class, () -> HpkeTestSuite.specOf(0x41, 1, invalid))
               .getMessage());
     }
   }
@@ -1017,10 +1021,6 @@ public class HpkeTest {
     assertArrayEquals(new byte[] {4, 5, 6}, withBoth.encapsulation());
     assertNotSame(withBoth.info(), withBoth.info());
 
-    assertEquals(SUITE.kem_id(), withBoth.kem_id());
-    assertEquals(SUITE.kdf_id(), withBoth.kdf_id());
-    assertEquals(SUITE.aead_id(), withBoth.aead_id());
-
     assertEquals(withBoth, SUITE.withEncapsulation(new byte[] {4, 5, 6}).withInfo(withBoth.info()));
   }
 
@@ -1028,13 +1028,15 @@ public class HpkeTest {
   public void equalsAndHashCode() {
     final HpkeSpec a = SUITE.withInfo(new byte[] {1}).withEncapsulation(new byte[2]);
     final HpkeSpec b =
-        HpkeSpec.of(0x0041, 0x0001, 0x0001).withInfo(new byte[] {1}).withEncapsulation(new byte[2]);
+        HpkeTestSuite.specOf(0x0041, 0x0001, 0x0001)
+            .withInfo(new byte[] {1})
+            .withEncapsulation(new byte[2]);
     assertEquals(a, b);
     assertEquals(a.hashCode(), b.hashCode());
     assertNotEquals(a, SUITE);
     assertNotEquals(a, a.withInfo(new byte[] {2}));
     assertNotEquals(a, a.withEncapsulation(new byte[3]));
-    assertNotEquals(SUITE, HpkeSpec.of(0x0041, 0x0002, 0x0001));
+    assertNotEquals(SUITE, HpkeTestSuite.specOf(0x0041, 0x0002, 0x0001));
     assertNotEquals(SUITE, SUITE.withEncapsulation(new byte[0]));
   }
 

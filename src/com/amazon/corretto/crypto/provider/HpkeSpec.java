@@ -28,22 +28,22 @@ import java.util.Objects;
 public final class HpkeSpec implements AlgorithmParameterSpec {
 
   /** KEM id for ML-KEM-768 (draft-ietf-hpke-pq). */
-  public static final int KEM_ML_KEM_768 = 0x0041;
+  static final int KEM_ML_KEM_768 = 0x0041;
 
   /** KEM id for ML-KEM-1024 (draft-ietf-hpke-pq). */
-  public static final int KEM_ML_KEM_1024 = 0x0042;
+  static final int KEM_ML_KEM_1024 = 0x0042;
 
   /** KDF id for HKDF-SHA256 (RFC 9180). */
-  public static final int KDF_HKDF_SHA256 = 0x0001;
+  static final int KDF_HKDF_SHA256 = 0x0001;
 
   /** KDF id for HKDF-SHA384 (RFC 9180). */
-  public static final int KDF_HKDF_SHA384 = 0x0002;
+  static final int KDF_HKDF_SHA384 = 0x0002;
 
   /** AEAD id for AES-128-GCM (RFC 9180). */
-  public static final int AEAD_AES_128_GCM = 0x0001;
+  static final int AEAD_AES_128_GCM = 0x0001;
 
   /** AEAD id for AES-256-GCM (RFC 9180). */
-  public static final int AEAD_AES_256_GCM = 0x0002;
+  static final int AEAD_AES_256_GCM = 0x0002;
 
   /** ML-KEM-768, HKDF-SHA256, AES-128-GCM; base mode, empty info. */
   public static final HpkeSpec ML_KEM_768_HKDF_SHA256_AES_128_GCM =
@@ -76,14 +76,10 @@ public final class HpkeSpec implements AlgorithmParameterSpec {
    * Creates a spec for the suite named by the three ids, with empty {@code info} and no
    * encapsulation. Whether ACCP supports the suite is checked at initialization, not here.
    *
-   * @param kem_id the KEM id
-   * @param kdf_id the KDF id
-   * @param aead_id the AEAD id
-   * @return the base-mode suite parameters
    * @throws IllegalArgumentException if any id is outside {@code [0, 65535]}
    */
-  public static HpkeSpec of(final int kem_id, final int kdf_id, final int aead_id) {
-    return create(kem_id, kdf_id, aead_id, null, null);
+  static HpkeSpec of(final int kemId, final int kdfId, final int aeadId) {
+    return create(kemId, kdfId, aeadId, null, null);
   }
 
   /**
@@ -161,30 +157,15 @@ public final class HpkeSpec implements AlgorithmParameterSpec {
     return new HpkeSpec(kemId, kdfId, aeadId, info, encapsulation.clone());
   }
 
-  /**
-   * Returns the KEM id.
-   *
-   * @return the KEM id
-   */
-  public int kem_id() {
+  int kemId() {
     return kemId;
   }
 
-  /**
-   * Returns the KDF id.
-   *
-   * @return the KDF id
-   */
-  public int kdf_id() {
+  int kdfId() {
     return kdfId;
   }
 
-  /**
-   * Returns the AEAD id.
-   *
-   * @return the AEAD id
-   */
-  public int aead_id() {
+  int aeadId() {
     return aeadId;
   }
 

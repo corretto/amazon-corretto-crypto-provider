@@ -11,17 +11,23 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import javax.crypto.Cipher;
 
-/** Spec-defined lengths, kept as literals to independently check AWS-LC's reported lengths. */
+/** Spec-defined ids and lengths, kept as literals to independently check ACCP's constants. */
 enum HpkeTestSuite {
   MLKEM768(
       HpkeSpec.ML_KEM_768_HKDF_SHA256_AES_128_GCM,
       "ML_KEM_768_HKDF_SHA256_AES_128_GCM",
+      0x0041,
+      0x0001,
+      0x0001,
       1184,
       64,
       1088),
   MLKEM1024(
       HpkeSpec.ML_KEM_1024_HKDF_SHA384_AES_256_GCM,
       "ML_KEM_1024_HKDF_SHA384_AES_256_GCM",
+      0x0042,
+      0x0002,
+      0x0002,
       1568,
       64,
       1568);
@@ -42,21 +48,36 @@ enum HpkeTestSuite {
   HpkeTestSuite(
       final HpkeSpec namedSpec,
       final String accpName,
+      final int kemId,
+      final int kdfId,
+      final int aeadId,
       final int publicKeyLength,
       final int seedLength,
       final int encLength) {
     this.namedSpec = namedSpec;
     this.accpName = accpName;
-    this.kemId = namedSpec.kem_id();
-    this.kdfId = namedSpec.kdf_id();
-    this.aeadId = namedSpec.aead_id();
+    this.kemId = kemId;
+    this.kdfId = kdfId;
+    this.aeadId = aeadId;
     this.publicKeyLength = publicKeyLength;
     this.seedLength = seedLength;
     this.encLength = encLength;
   }
 
+  /** A spec equal to, but not the same object as, {@link #namedSpec()}. */
   HpkeSpec spec() {
-    return HpkeSpec.of(kemId, kdfId, aeadId);
+    return specOf(kemId, kdfId, aeadId);
+  }
+
+  /** ACCP's package-private {@code HpkeSpec.of}, which also builds suites ACCP does not offer. */
+  static HpkeSpec specOf(final int kemId, final int kdfId, final int aeadId) {
+    try {
+      return TestUtil.sneakyInvoke(HpkeSpec.class, "of", kemId, kdfId, aeadId);
+    } catch (final RuntimeException | Error e) {
+      throw e;
+    } catch (final Throwable t) {
+      throw new AssertionError("could not call HpkeSpec.of", t);
+    }
   }
 
   HpkeSpec namedSpec() {
