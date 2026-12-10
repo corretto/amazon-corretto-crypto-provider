@@ -29,19 +29,24 @@ class HpkeGen extends KeyPairGeneratorSpi {
   }
 
   /**
-   * Selects the suite for subsequent {@code generateKeyPair()} calls. Accepts an {@link HpkeSpec}
-   * for a supported base-mode suite available in this build. Info and encapsulation are ignored.
+   * Selects the suite for subsequent {@code generateKeyPair()} calls. Accepts one of the named
+   * {@link HpkeSpec} constants for a suite available in this build.
    *
    * <p>The {@code random} parameter is ignored; key generation draws from AWS-LC's DRBG.
    *
-   * @throws InvalidAlgorithmParameterException if parameters are missing, unsupported, or name an
-   *     unavailable suite; the generator is then uninitialized
+   * @throws InvalidAlgorithmParameterException if parameters are missing, unsupported, carry {@code
+   *     info} or an encapsulation, or name an unavailable suite; the generator is then
+   *     uninitialized
    */
   @Override
   public void initialize(final AlgorithmParameterSpec params, final SecureRandom random)
       throws InvalidAlgorithmParameterException {
     suite = null;
     final HpkeSpec spec = HpkeSpec.from(params);
+    if (!spec.isSuiteOnly()) {
+      throw new InvalidAlgorithmParameterException(
+          "HPKE key generation takes a suite without info or encapsulation");
+    }
     suite = HpkeSuite.require(spec.kemId(), spec.kdfId(), spec.aeadId());
   }
 

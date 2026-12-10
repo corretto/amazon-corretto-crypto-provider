@@ -157,6 +157,11 @@ public final class HpkeSpec implements AlgorithmParameterSpec {
     return new HpkeSpec(kemId, kdfId, aeadId, info, encapsulation.clone());
   }
 
+  /** Whether this spec names only a suite, with empty {@code info} and no encapsulation. */
+  boolean isSuiteOnly() {
+    return info.length == 0 && encapsulation == null;
+  }
+
   int kemId() {
     return kemId;
   }

@@ -43,10 +43,13 @@ public abstract class HpkeKey implements Key {
     return suite;
   }
 
-  /** Resolves import suite ids, ignoring info and encapsulation; see {@link HpkeSuite#require}. */
+  /** Resolves import suite ids; see {@link HpkeSuite#require}. */
   static HpkeSuite importSuite(final HpkeSpec spec) throws InvalidKeyException {
     Utils.requireNonNull(spec, "spec must not be null");
     Loader.checkNativeLibraryAvailability();
+    if (!spec.isSuiteOnly()) {
+      throw new InvalidKeyException("HPKE key import takes a suite without info or encapsulation");
+    }
     try {
       return HpkeSuite.require(spec.kemId(), spec.kdfId(), spec.aeadId());
     } catch (final InvalidAlgorithmParameterException ex) {

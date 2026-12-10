@@ -52,14 +52,15 @@ public final class HpkePrivateKey extends HpkeKey implements PrivateKey, Destroy
   }
 
   /**
-   * Imports the seed encoding described in {@link HpkeKey} for {@code spec}'s suite ids. Info and
-   * encapsulation are ignored; {@code seed} is neither retained nor modified.
+   * Imports the seed encoding described in {@link HpkeKey} for {@code spec}'s suite, given as one
+   * of its named constants. {@code seed} is neither retained nor modified.
    *
    * @param spec the suite parameters
    * @param seed the 64-byte FIPS 203 private seed ({@code d || z})
    * @return the imported recipient private key
-   * @throws InvalidKeyException if the suite is not available in this build, or {@code seed} has
-   *     the wrong length or is rejected by AWS-LC
+   * @throws InvalidKeyException if {@code spec} carries {@code info} or an encapsulation, the suite
+   *     is not available in this build, or {@code seed} has the wrong length or is rejected by
+   *     AWS-LC
    * @throws IllegalArgumentException if {@code spec} or {@code seed} is null
    */
   public static HpkePrivateKey fromEncoded(final HpkeSpec spec, final byte[] seed)

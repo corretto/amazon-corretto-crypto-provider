@@ -855,7 +855,6 @@ public class HpkeTest {
     assertEquals(kp.getPrivate().hashCode(), priv.hashCode());
     assertArrayEquals(rawPub, pub.getEncoded());
     assertArrayEquals(kp.getPrivate().getEncoded(), priv.getEncoded());
-    assertEquals(pub, HpkePublicKey.fromEncoded(suite.spec().withInfo(PLAINTEXT), rawPub));
     assertEquals(pub, HpkePublicKey.fromEncoded(suite.spec(), rawPub));
     // Import and export must both copy defensively.
     final byte[] input = rawPub.clone();
@@ -918,6 +917,24 @@ public class HpkeTest {
         InvalidAlgorithmParameterException.class,
         () -> kpg.initialize(new IvParameterSpec(new byte[16])));
     assertThrows(IllegalStateException.class, kpg::generateKeyPair);
+  }
+
+  /** Key generation and import name a suite only; data they would drop is rejected. */
+  @Test
+  public void generatorAndImportRejectInfoAndEncapsulation() throws Exception {
+    final HpkeTestSuite suite = anyAvailableSuite();
+    final KeyPair kp = suite.generateKeyPair();
+    final byte[] rawPub = kp.getPublic().getEncoded();
+    final byte[] seed = kp.getPrivate().getEncoded();
+    for (final HpkeSpec spec :
+        new HpkeSpec[] {
+          suite.namedSpec().withInfo(new byte[] {1}),
+          suite.namedSpec().withEncapsulation(new byte[suite.encLength]),
+        }) {
+      assertThrows(InvalidAlgorithmParameterException.class, () -> generator().initialize(spec));
+      assertThrows(InvalidKeyException.class, () -> HpkePublicKey.fromEncoded(spec, rawPub));
+      assertThrows(InvalidKeyException.class, () -> HpkePrivateKey.fromEncoded(spec, seed));
+    }
   }
 
   @Test
