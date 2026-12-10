@@ -105,6 +105,11 @@ only for ACCP's `HpkeKey` classes, so initializing it with a JDK key selects Sun
 ACCP buffers messages until `doFinal`; encryption `update` returns no output, while SunJCE returns
 ciphertext. Caller-supplied `SecureRandom` is ignored in favor of AWS-LC's DRBG.
 
+ACCP advances the sequence number only when a message is sealed or opened successfully, as RFC 9180
+specifies. A failed open or a `ShortBufferException` leaves the context ready to retry the same
+message. SunJCE advances the sequence number before the AEAD operation, so the same failure consumes
+a sequence number there.
+
 ACCP parameters compare by value and print suite ids and `info`/encapsulation lengths. See
 [HPKE Considerations](./README.md#hpke-considerations) for usage and API links.
 
