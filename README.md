@@ -199,12 +199,9 @@ Initialize ACCP's `HPKE` KeyPairGenerator with a suite constant from
 It produces [`HpkePublicKey`](./src/com/amazon/corretto/crypto/provider/HpkePublicKey.java) and
 [`HpkePrivateKey`](./src/com/amazon/corretto/crypto/provider/HpkePrivateKey.java), bound to the whole
 suite; see [`HpkeKey`](./src/com/amazon/corretto/crypto/provider/HpkeKey.java) for encodings.
-Do not reuse keys across ML-KEM and HPKE.
 
 For a Cipher context, pass the sender's `getIV()` encapsulation to the recipient's
 `withEncapsulation(enc)`. Messages are buffered until `doFinal` and must be opened in order.
-When splitting large data, authenticate ordering and completion in AAD. After a message is lost
-for good, start a new sender context; reusing the old encapsulation permits replays.
 
 See [DIFFERENCES.md](./DIFFERENCES.md#hpke-differs-from-jdk-26s-hpke-cipher) for JDK 26
 compatibility.

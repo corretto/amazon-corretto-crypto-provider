@@ -110,8 +110,7 @@ specifies. A failed open or a `ShortBufferException` leaves the context ready to
 message. SunJCE advances the sequence number before the AEAD operation, so the same failure consumes
 a sequence number there.
 
-ACCP parameters compare by value and print suite ids and `info`/encapsulation lengths. See
-[HPKE Considerations](./README.md#hpke-considerations) for usage and API links.
+See [HPKE Considerations](./README.md#hpke-considerations) for usage and API links.
 
 # Extensions
 Applications are unlikely to directly encounter any of these changes but may choose to take advantage of them.
