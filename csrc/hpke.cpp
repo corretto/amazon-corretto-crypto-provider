@@ -58,6 +58,8 @@ typedef std::unique_ptr<EVP_HPKE_CTX, decltype(&free_hpke_ctx)> HpkeCtxPtr;
 
 // The setup calls take only the peer's key or encapsulation as untrusted input, so a failure is reported by call
 // site as an invalid key or parameter, not by which error AWS-LC queued. The AWS-LC error stays in the message.
+// This is deliberate even for a rare internal failure (such as a DRBG or allocation failure during encapsulation),
+// which then also surfaces as an invalid key or parameter.
 java_ex setup_failure(const char* ex_class, const char* description)
 {
     return java_ex(ex_class, std::string(description) + ": " + opensslErrorWithDefault("no AWS-LC error reported"));
