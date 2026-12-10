@@ -380,6 +380,9 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_amazon_corretto_crypto_provider_t
     return lookup_suite(kemId, kdfId, aeadId) != nullptr ? JNI_TRUE : JNI_FALSE;
 }
 
+#if defined(ENABLE_NATIVE_TEST_HOOKS)
+// Seals with caller-chosen KEM randomness for known-answer tests. Deterministic encapsulation must never ship, so this
+// exists only in builds with native test hooks enabled.
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_amazon_corretto_crypto_provider_test_NativeTestHooks_hpkeSealWithSeedForTesting(JNIEnv* pEnv,
     jclass,
@@ -463,3 +466,4 @@ Java_com_amazon_corretto_crypto_provider_test_NativeTestHooks_hpkeSealWithSeedFo
     }
     return nullptr;
 }
+#endif // ENABLE_NATIVE_TEST_HOOKS

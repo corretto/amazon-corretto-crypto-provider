@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.amazon.corretto.crypto.provider.HpkePrivateKey;
 import com.amazon.corretto.crypto.provider.HpkePublicKey;
@@ -51,7 +52,8 @@ import org.junit.jupiter.params.provider.MethodSource;
  * (crypto/hpke/hpke_test_vectors_pq.txt), with all ten encryptions of each vector. They are
  * draft-sourced and may churn with the draft.
  *
- * <p>{@link NativeTestHooks#hpkeSealWithSeedForTesting} supplies deterministic encapsulation. A
+ * <p>{@link NativeTestHooks#hpkeSealWithSeedForTesting} supplies deterministic encapsulation, so
+ * {@link #senderKat} runs only in builds with ENABLE_NATIVE_TEST_HOOKS (the coverage build). A
  * public Cipher opens all ten ciphertexts on one context to check sequence numbering.
  *
  * <p>It also checks ACCP against BouncyCastle in both directions. BouncyCastle's own HPKE has no
@@ -124,6 +126,8 @@ public class HpkeKatTest {
   @MethodSource("vectors")
   public void senderKat(final Vector v, final String name) throws Throwable {
     v.suite.assumeAvailable();
+    assumeTrue(
+        NativeTestHooks.hasHpkeSeedHook(), "deterministic sealing needs ENABLE_NATIVE_TEST_HOOKS");
     final HpkePrivateKey skR = HpkePrivateKey.fromEncoded(v.suite.namedSpec(), v.skRm);
     assertArrayEquals(v.pkRm, skR.getPublicKey().getEncoded());
     final byte[] enc = new byte[v.suite.encLength];

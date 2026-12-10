@@ -36,8 +36,8 @@ public class NativeTestHooks {
   public static native boolean hpkeSuiteAvailable(int kemId, int kdfId, int aeadId);
 
   /**
-   * Deterministic KAT seal: message i uses sequence i; encapsulation goes to {@code encOut}. The
-   * shipped native symbol binds only to this test class.
+   * Deterministic KAT seal: message i uses sequence i; encapsulation goes to {@code encOut}. Only
+   * builds with ENABLE_NATIVE_TEST_HOOKS define it; check {@link #hasHpkeSeedHook()} first.
    */
   public static native byte[][] hpkeSealWithSeedForTesting(
       int kemId,
@@ -49,6 +49,22 @@ public class NativeTestHooks {
       byte[][] aads,
       byte[][] plaintexts,
       byte[] encOut);
+
+  /**
+   * Whether this build defines {@link #hpkeSealWithSeedForTesting}. Unlike the other hooks, it is
+   * compiled only with ENABLE_NATIVE_TEST_HOOKS, so {@link #hasNativeHooks()} does not imply it.
+   */
+  public static boolean hasHpkeSeedHook() {
+    try {
+      // Suite (0, 0, 0) is unknown, so a present hook rejects it before touching any argument.
+      hpkeSealWithSeedForTesting(0, 0, 0, null, null, null, null, null, null);
+      return true;
+    } catch (final UnsatisfiedLinkError expected) {
+      return false;
+    } catch (final IllegalArgumentException expected) {
+      return true;
+    }
+  }
 
   public static boolean hasNativeHooks() {
     try {
