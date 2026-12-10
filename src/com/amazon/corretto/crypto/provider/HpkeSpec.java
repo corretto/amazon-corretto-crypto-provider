@@ -83,8 +83,8 @@ public final class HpkeSpec implements AlgorithmParameterSpec {
   }
 
   /**
-   * Copies {@code info} and {@code encapsulation}; unlike {@link #withInfo}, accepts an empty
-   * {@code info}. A null {@code info} means empty; a null {@code encapsulation} means none.
+   * Copies {@code info} and {@code encapsulation}. A null {@code info} means empty; a null {@code
+   * encapsulation} means none.
    */
   private static HpkeSpec create(
       final int kemId,
@@ -128,20 +128,17 @@ public final class HpkeSpec implements AlgorithmParameterSpec {
   }
 
   /**
-   * Returns a copy with the given {@code info}. Empty info is already the default and is rejected.
-   * The input array is defensively copied.
+   * Returns a copy with the given {@code info}, defensively copying the input array. Empty {@code
+   * info} is the default, so an empty array gives a spec equal to one without {@code info}.
    *
-   * @param info the nonempty context info
+   * @param info the context info
    * @return a spec with the given info and all other parameters unchanged
    * @throws NullPointerException if {@code info} is null
-   * @throws IllegalArgumentException if {@code info} is empty
    */
   public HpkeSpec withInfo(final byte[] info) {
     Objects.requireNonNull(info, "info must not be null");
-    if (info.length == 0) {
-      throw new IllegalArgumentException("info is empty");
-    }
-    return new HpkeSpec(kemId, kdfId, aeadId, info.clone(), encapsulation);
+    return new HpkeSpec(
+        kemId, kdfId, aeadId, info.length == 0 ? Utils.EMPTY_ARRAY : info.clone(), encapsulation);
   }
 
   /**

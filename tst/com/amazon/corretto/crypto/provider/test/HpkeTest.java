@@ -1006,11 +1006,12 @@ public class HpkeTest {
   }
 
   @Test
-  public void withInfoRejectsEmpty() {
-    assertEquals(
-        "info is empty",
-        Assertions.assertThrows(IllegalArgumentException.class, () -> SUITE.withInfo(new byte[0]))
-            .getMessage());
+  public void withInfoAcceptsEmpty() throws Exception {
+    final HpkeSpec empty = SUITE.withInfo(new byte[0]);
+    assertEquals(SUITE, empty);
+    assertArrayEquals(new byte[0], empty.info());
+    // Empty info is the same as none, so it is accepted where info is not.
+    generator().initialize(empty);
   }
 
   @Test
