@@ -203,6 +203,8 @@ suite; see [`HpkeKey`](./src/com/amazon/corretto/crypto/provider/HpkeKey.java) f
 For a Cipher context, pass the sender's `getIV()` encapsulation to the recipient's
 `withEncapsulation(enc)`. Messages are buffered until `doFinal` and must be opened in order.
 
+Calls with `ByteBuffer` arguments may leave unwiped copies of the data on the Java heap.
+
 See [DIFFERENCES.md](./DIFFERENCES.md#hpke-differs-from-jdk-26s-hpke-cipher) for JDK 26
 compatibility.
 
