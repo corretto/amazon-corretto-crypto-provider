@@ -40,6 +40,7 @@ in the README for the classifiers each build publishes.
 * [PR 571:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/571) Support for AES/CTR/NoPadding
 * [PR 574:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/574) Support the `Generic` output algorithm in KeyAgreement
 * [PR 575:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/575) Select an ML-KEM parameter set on the generic ML-KEM KeyPairGenerator
+* [PR 614:](https://github.com/corretto/amazon-corretto-crypto-provider/pull/614) Add RFC 9180 HPKE base mode with the ML-KEM-768 and ML-KEM-1024 suites of draft-ietf-hpke-pq: an `HPKE` Cipher and KeyPairGenerator, `HpkeSpec`, `HpkePublicKey` and `HpkePrivateKey`. ACCP-FIPS does not register HPKE, which AWS-LC-FIPS implements outside its module boundary.
 
 ### Patch
 * Removed ACCP's hand-rolled ML-KEM SubjectPublicKeyInfo encoder and decoder, which stood in for the `i2d_PUBKEY` and `d2i_PUBKEY` that AWS-LC-FIPS 3.x lacked for ML-KEM. ACCP-FIPS still supplies the RFC 9935 `seed` private-key decoder, which the FIPS module does not implement.
