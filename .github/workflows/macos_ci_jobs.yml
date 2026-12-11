@@ -24,7 +24,7 @@ jobs:
         submodules: true
     - name: Install dependencies from brew
       run: |
-        env HOMEBREW_NO_AUTO_UPDATE=1 brew install lcov golang
+        env HOMEBREW_NO_AUTO_UPDATE=1 brew install --overwrite lcov golang
     - name: Setup pip
       uses: actions/setup-python@v4
       with:
@@ -71,7 +71,7 @@ jobs:
         submodules: true
     - name: Install dependencies from brew
       run: |
-        env HOMEBREW_NO_AUTO_UPDATE=1 brew install lcov golang
+        env HOMEBREW_NO_AUTO_UPDATE=1 brew install --overwrite lcov golang
     - name: Setup pip
       uses: actions/setup-python@v4
       with:
@@ -115,7 +115,7 @@ jobs:
         submodules: true
     - name: Install dependencies from brew
       run: |
-        env HOMEBREW_NO_AUTO_UPDATE=1 brew install lcov golang
+        env HOMEBREW_NO_AUTO_UPDATE=1 brew install --overwrite lcov golang
     - name: Setup pip
       uses: actions/setup-python@v4
       with:
