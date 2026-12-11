@@ -17,15 +17,20 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
+import java.security.KeyPairGenerator;
 import java.security.NoSuchAlgorithmException;
 import java.security.Provider;
 import java.security.SecureRandom;
 import java.security.Security;
 import java.security.spec.AlgorithmParameterSpec;
+import java.security.spec.InvalidKeySpecException;
+import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Optional;
 import java.util.Random;
 import java.util.Spliterator;
 import java.util.Spliterators;
@@ -37,12 +42,15 @@ import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import org.apache.commons.codec.binary.Hex;
+import org.bouncycastle.asn1.ASN1OctetString;
+import org.bouncycastle.asn1.ASN1Sequence;
 import org.bouncycastle.crypto.Digest;
 import org.bouncycastle.crypto.digests.SHA1Digest;
 import org.bouncycastle.crypto.digests.SHA224Digest;
 import org.bouncycastle.crypto.digests.SHA256Digest;
 import org.bouncycastle.crypto.digests.SHA384Digest;
 import org.bouncycastle.crypto.digests.SHA512Digest;
+import org.bouncycastle.jcajce.interfaces.MLKEMPrivateKey;
 import org.bouncycastle.jcajce.spec.MLKEMParameterSpec;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.junit.jupiter.api.Assumptions;
@@ -103,6 +111,162 @@ public class TestUtil {
 
   public static boolean isExperimentalFips() {
     return NATIVE_PROVIDER.isExperimentalFips();
+  }
+
+  // The AWS-LC git version ids build.gradle pins: awsLcMainTag for non-FIPS and experimental-FIPS
+  // builds, awsLcFipsTag for regular FIPS. Keep both in sync with build.gradle: a stale value fails
+  // nothing, it just stops matching and downgrades every assertion below to its tolerant branch.
+  //
+  // CMake prefixes the configured id with "AWS-LC " on its way into version.properties, so match
+  // these as substrings rather than anchoring either end. The FIPS pin is a release tag on the
+  // AWS-LC FIPS 4 branch and carries no "FIPS" marker, so it cannot be matched as a family prefix
+  // the way the AWS-LC-FIPS-3.x tags were.
+  private static final String AWSLC_MAIN_PIN = "v5.12.0";
+  private static final String AWSLC_FIPS_PIN = "v4.2.0";
+
+  private static String awsLcVersionStr() {
+    final String version = NATIVE_PROVIDER.getAwsLcVersionStr();
+    // A build whose version.properties carries no AWS-LC version matches no pin, which leaves every
+    // oracle below unanswered rather than asserting against a version nobody reported.
+    return version == null ? "" : version;
+  }
+
+  /**
+   * What {@link #mlKemEmitsSeedEncoding} has to answer for the AWS-LC versions build.gradle pins,
+   * or empty for any other AWS-LC.
+   *
+   * <p>The probe measures ACCP's output, which is also what the assertions it guards measure, so on
+   * its own it cannot tell an AWS-LC that keeps no seed from a regression that stopped emitting
+   * one: either way its callers quietly take their weaker branch. This is the independent answer
+   * they are checked against, from the one input that is not ACCP's own output. It is deliberately
+   * limited to the pinned versions: a build linking anything else, including the tip of AWS-LC main
+   * that AWS-LC's own CI builds ACCP against, has nothing to check the probe against and gets no
+   * answer here.
+   *
+   * <p>TODO [AWS-LC-FIPS 5.0]: collapse to a constant true once the FIPS module retains the ML-KEM
+   * keygen seed.
+   */
+  public static Optional<Boolean> pinnedAwsLcRetainsMlKemSeed() {
+    final String version = awsLcVersionStr();
+    if (version.contains(AWSLC_MAIN_PIN)) {
+      return Optional.of(Boolean.TRUE);
+    }
+    if (version.contains(AWSLC_FIPS_PIN)) {
+      return Optional.of(Boolean.FALSE);
+    }
+    return Optional.empty();
+  }
+
+  // Memoizes mlKemAcceptsBothChoice(). Guarded by TestUtil.class, since ACCP's tests run
+  // concurrently.
+  private static Boolean mlKemBothChoiceAccepted;
+
+  /**
+   * Whether the AWS-LC this build links decodes the {@code both} CHOICE of RFC 9935 Section 6
+   * ({@code SEQUENCE } &#123; seed, expandedKey &#125;), which is what BouncyCastle's ML-KEM {@code
+   * getEncoded()} emits by default.
+   *
+   * <p>A property of the linked libcrypto rather than of the build flavor, for the reasons given on
+   * {@link #mlKemEmitsSeedEncoding}. Probed rather than keyed on the reported version, because a
+   * {@code both} key is a well-formed encoding that a shipping encoder really emits rather than one
+   * of the malformed encodings whose handling is the thing under test.
+   *
+   * <p>A rejection is only evidence of a missing decoder if the decoder is otherwise working, so
+   * before answering false this confirms that the {@code expandedKey} CHOICE of the same key
+   * parses. Without that, ML-KEM private-key parsing broken outright would read identically to a
+   * libcrypto that does not implement the CHOICE, and every caller would take its rejection branch
+   * and assert the rejection it already expects.
+   */
+  public static synchronized boolean mlKemAcceptsBothChoice() {
+    if (mlKemBothChoiceAccepted == null) {
+      try {
+        final KeyPairGenerator bcKeyGen = KeyPairGenerator.getInstance("ML-KEM", BC_PROVIDER);
+        bcKeyGen.initialize(getMlKemParamSpec("ML-KEM-512"));
+        final MLKEMPrivateKey bcPriv = (MLKEMPrivateKey) bcKeyGen.generateKeyPair().getPrivate();
+        final byte[] both = bcPriv.getEncoded();
+        // privateKey is the third field of the PrivateKeyInfo SEQUENCE, and the both CHOICE is a
+        // SEQUENCE (0x30) inside it. Held to that here so a change in what BouncyCastle emits by
+        // default cannot turn this into a probe of some other CHOICE.
+        final byte[] choice =
+            ASN1OctetString.getInstance(ASN1Sequence.getInstance(both).getObjectAt(2)).getOctets();
+        if (choice.length == 0 || (choice[0] & 0xFF) != 0x30) {
+          throw new AssertionError(
+              "BouncyCastle's default ML-KEM private key encoding is no longer the both CHOICE");
+        }
+        final KeyFactory accpKf = KeyFactory.getInstance("ML-KEM-512", NATIVE_PROVIDER);
+        try {
+          accpKf.generatePrivate(new PKCS8EncodedKeySpec(both));
+          mlKemBothChoiceAccepted = Boolean.TRUE;
+        } catch (final InvalidKeySpecException rejected) {
+          // The expandedKey CHOICE of the same key reaches the same decoder and every AWS-LC
+          // accepts it, so its rejection means the decoder is broken rather than incomplete. It
+          // throws out of the probe here, which is what makes a false answer trustworthy.
+          accpKf.generatePrivate(new PKCS8EncodedKeySpec(bcPriv.getPrivateKey(false).getEncoded()));
+          mlKemBothChoiceAccepted = Boolean.FALSE;
+        }
+      } catch (final GeneralSecurityException | RuntimeException e) {
+        // As in mlKemEmitsSeedEncoding, answering false because ML-KEM is merely broken would pick
+        // the weaker assertion in every caller, so the coverage would vanish rather than the build
+        // going red.
+        throw new AssertionError("could not probe ACCP's ML-KEM both CHOICE support", e);
+      }
+    }
+    return mlKemBothChoiceAccepted;
+  }
+
+  // Memoizes mlKemEmitsSeedEncoding(). Guarded by TestUtil.class, since ACCP's tests run
+  // concurrently.
+  private static Boolean mlKemSeedEncodingEmitted;
+
+  /**
+   * Whether the AWS-LC this build links retains the ML-KEM keygen seed, so that {@code
+   * getEncoded()} on an ACCP ML-KEM private key re-emits the RFC 9935 Section 6 seed CHOICE instead
+   * of widening it to expandedKey.
+   *
+   * <p>This is a property of the linked libcrypto, not of the build flavor. Mainline AWS-LC and the
+   * mainline-derived FIPS module retain the seed; the AWS-LC-FIPS release branches do not. Asking
+   * {@code isFips() && !isExperimentalFips()} instead answers correctly only because build.gradle
+   * happens to pin mainline for non-FIPS and experimental FIPS and a release branch for regular
+   * FIPS. It stops answering the moment either pin moves, or a consumer links a different
+   * AWS-LC-FIPS, or ACCP is built against the tip of AWS-LC main -- which AWS-LC's own CI does on
+   * every pull request. So probe for the capability rather than inferring it.
+   *
+   * <p>Computed on first use rather than in a static initializer: ACCP registers ML-KEM only on JDK
+   * 17 and above, and the question is meaningless where it does not.
+   *
+   * <p>The probe observes freshly generated keys. Callers also use it to predict the re-encoding of
+   * a seed-imported key; those coincide because KEM_KEY_set_raw_keypair_from_seed retains the seed
+   * exactly as keygen does, in every AWS-LC that retains it at all.
+   *
+   * <p>A probe of ACCP's own output cannot distinguish an AWS-LC that keeps no seed from a
+   * regression that stopped emitting one, so this answer is not trusted on its own: {@code
+   * MlKemTest.testPrivateKeyEncodingMatchesLinkedAwsLc} pins it against {@link
+   * #pinnedAwsLcRetainsMlKemSeed} wherever the linked AWS-LC is one build.gradle pins.
+   *
+   * <p>TODO [AWS-LC-FIPS 5.0]: drop this probe once the FIPS module retains the ML-KEM keygen seed.
+   */
+  public static synchronized boolean mlKemEmitsSeedEncoding() {
+    if (mlKemSeedEncodingEmitted == null) {
+      try {
+        final byte[] pkcs8 =
+            KeyPairGenerator.getInstance("ML-KEM-512", NATIVE_PROVIDER)
+                .generateKeyPair()
+                .getPrivate()
+                .getEncoded();
+        // privateKey is the third field of the PrivateKeyInfo SEQUENCE, and the CHOICE inside it is
+        // tagged [0] IMPLICIT OCTET STRING (0x80) for the seed and OCTET STRING (0x04) for
+        // expandedKey.
+        final byte[] choice =
+            ASN1OctetString.getInstance(ASN1Sequence.getInstance(pkcs8).getObjectAt(2)).getOctets();
+        mlKemSeedEncodingEmitted = choice.length > 0 && (choice[0] & 0xFF) == 0x80;
+      } catch (final GeneralSecurityException | RuntimeException e) {
+        // Deliberately not defaulting to false. A probe that answers "no seed" when ML-KEM key
+        // generation is merely broken would silently select the weaker of two assertions in every
+        // caller, so the coverage would vanish rather than the build going red.
+        throw new AssertionError("could not probe ACCP's ML-KEM private key encoding", e);
+      }
+    }
+    return mlKemSeedEncodingEmitted;
   }
 
   public static byte[] intArrayToByteArray(final int[] array) {
@@ -185,6 +349,12 @@ public class TestUtil {
     final String expectedHex = Hex.encodeHexString(expected);
     final String actualHex = Hex.encodeHexString(actual);
     assertEquals(expectedHex, actualHex);
+  }
+
+  public static void assertArraysHexEquals(byte[] expected, byte[] actual, String message) {
+    final String expectedHex = Hex.encodeHexString(expected);
+    final String actualHex = Hex.encodeHexString(actual);
+    assertEquals(expectedHex, actualHex, message);
   }
 
   public static void assertArraysHexNotEquals(byte[] expected, byte[] actual) {

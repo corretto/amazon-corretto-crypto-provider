@@ -82,7 +82,10 @@ abstract class EvpKeyFactory extends KeyFactorySpi {
   @Override
   protected PublicKey engineGeneratePublic(KeySpec keySpec) throws InvalidKeySpecException {
     if (!(keySpec instanceof X509EncodedKeySpec)) {
-      throw new InvalidKeySpecException("Unsupported KeySpec " + keySpec.getClass());
+      // A null spec must surface as InvalidKeySpecException per the KeyFactory contract, not as a
+      // NullPointerException from building this message.
+      throw new InvalidKeySpecException(
+          "Unsupported KeySpec " + (keySpec == null ? "null" : keySpec.getClass()));
     }
     X509EncodedKeySpec x509 = (X509EncodedKeySpec) keySpec;
 
@@ -106,6 +109,11 @@ abstract class EvpKeyFactory extends KeyFactorySpi {
 
   @Override
   protected Key engineTranslateKey(Key key) throws InvalidKeyException {
+    // A null key must surface as InvalidKeyException per the KeyFactory contract (matching the JDK
+    // providers), not as a NullPointerException from keyNeedsConversion.
+    if (key == null) {
+      throw new InvalidKeyException("Key must not be null");
+    }
     if (!keyNeedsConversion(key)) {
       return key;
     }
@@ -120,7 +128,9 @@ abstract class EvpKeyFactory extends KeyFactorySpi {
       } else {
         throw new InvalidKeyException("Cannot convert key of format " + key.getFormat());
       }
-      result.setEphemeral(true);
+      // Not ephemeral: the caller of KeyFactory.translateKey owns the returned key and may use it
+      // repeatedly. Only ACCP's internal conversions (AmazonCorrettoCryptoProvider.translateKey)
+      // mark their converted keys ephemeral so they are released after a single use.
       return result;
     } catch (final InvalidKeySpecException ex) {
       throw new InvalidKeyException(ex);
@@ -128,7 +138,7 @@ abstract class EvpKeyFactory extends KeyFactorySpi {
   }
 
   protected boolean keyNeedsConversion(Key key) throws InvalidKeyException {
-    if (key.getAlgorithm() == null || !key.getAlgorithm().startsWith(type.jceName)) {
+    if (!type.matchesAlgorithm(key.getAlgorithm())) {
       throw new InvalidKeyException(
           "Incorrect key algorithm: " + key.getAlgorithm() + ". Expected: " + type.jceName);
     }
@@ -216,6 +226,14 @@ abstract class EvpKeyFactory extends KeyFactorySpi {
     protected PublicKey engineGeneratePublic(KeySpec keySpec) throws InvalidKeySpecException {
       if (keySpec instanceof RSAPublicKeySpec) {
         RSAPublicKeySpec spec = (RSAPublicKeySpec) keySpec;
+
+        if (spec.getModulus().signum() <= 0) {
+          throw new InvalidKeySpecException("RSA modulus must be positive");
+        }
+        if (spec.getPublicExponent().signum() <= 0) {
+          throw new InvalidKeySpecException("RSA public exponent must be positive");
+        }
+
         byte[] modulus = spec.getModulus().toByteArray();
         byte[] publicExponentArr = spec.getPublicExponent().toByteArray();
 

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import groovy.xml.*
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
 
 plugins {
     id 'java'
@@ -12,10 +14,27 @@ plugins {
     id "io.github.gradle-nexus.publish-plugin" version "2.0.0"
 }
 
+// Gradle 9 removed Project.exec() from task actions; ExecOperations is the
+// supported replacement. Inject it once and reuse it from every task action.
+interface InjectedExecOps {
+    @Inject ExecOperations getExecOps()
+}
+def execOps = objects.newInstance(InjectedExecOps).execOps
+
 group = 'software.amazon.cryptools'
 version = '2.6.0'
-ext.awsLcMainTag = 'v1.72.0'
-ext.awsLcFipsTag = 'AWS-LC-FIPS-3.1.0'
+// Bumping either pin means updating AWSLC_MAIN_PIN / AWSLC_FIPS_PIN in
+// tst/com/amazon/corretto/crypto/provider/test/TestUtil.java, which keys ML-KEM's expected
+// private-key encoding on the AWS-LC version linked. A stale value there does not fail the build; it
+// silently downgrades those assertions to the tolerant branch. Both go away once the two pins name
+// AWS-LC versions that retain the ML-KEM keygen seed and implement priv_decode for it.
+//
+// A bump onto an AWS-LC that decodes the RFC 9935 Section 6 "both" private-key CHOICE makes ACCP
+// start accepting that format, which the tests follow on their own. Say so on
+// MlKemUtils.expandPrivateKey and in README.md, and decide whether the ML-KEM fallover parser in
+// csrc/keyutils.cpp should keep rejecting it.
+ext.awsLcMainTag = 'v5.12.0'
+ext.awsLcFipsTag = 'v4.2.0'
 ext.isExperimentalFips = Boolean.getBoolean('EXPERIMENTAL_FIPS')
 ext.isFips = ext.isExperimentalFips || Boolean.getBoolean('FIPS')
 ext.isVerbose = Boolean.getBoolean('VERBOSE')
@@ -80,7 +99,9 @@ spotless {
   java {
     target 'src/**/*.java', 'tst/**/*.java'
     licenseHeaderFile 'build-tools/license-headers/LicenseHeader.java'
-    googleJavaFormat().reflowLongStrings()
+    // Both bounds bind: 1.29.0 needs JDK 21+ to run, and spotless' default 1.24.0
+    // throws NoSuchMethodError on a JDK 25 build JDK.
+    googleJavaFormat('1.28.0').reflowLongStrings()
   }
 
   // clang-format is difficult to configure across all of our platforms so we
@@ -142,7 +163,7 @@ def cmakeBin = detect_cmake3()
 
 ext.isJceSigned = { pathToJar ->
     def stdout = new ByteArrayOutputStream()
-    exec {
+    execOps.exec {
         executable "jarsigner"
         args "-verify", pathToJar
         standardOutput = stdout;
@@ -177,22 +198,26 @@ repositories {
 
 dependencies {
     // Separate so we can extract the jar for the agent specifically
-    jacocoAgent group: 'org.jacoco', name: 'org.jacoco.agent', version: '0.8.13', classifier: 'runtime'
+    jacocoAgent 'org.jacoco:org.jacoco.agent:0.8.15:runtime'
 
     // Separate so we can extract the jar for the runner specifically
-    testRunner group: 'org.junit.platform', name: 'junit-platform-console-standalone', version: '1.10.3'
+    testRunner 'org.junit.platform:junit-platform-console-standalone:1.10.3'
 
     // Using the inbuilt 'testImplementation' dependency configuration enables Gradle,
     // and IDEs that import Gradle projects, to correctly identify and setup the test dependency libs
     testImplementation 'org.apiguardian:apiguardian-api:1.1.2'
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.3'
     testImplementation 'org.junit.vintage:junit-vintage-engine:5.10.3'
-    testImplementation 'org.bouncycastle:bcpkix-jdk18on:1.81'
-    testImplementation 'org.bouncycastle:bcprov-jdk18on:1.81'
+    // BC 1.84 first shipped the javax.crypto.KEM delegation path in bctls
+    // (KEMSpiUtil / SpiUtil.hasKEM); 1.85 is the current release. bctls is
+    // needed by the BCJSSE ML-KEM integration test.
+    testImplementation 'org.bouncycastle:bcpkix-jdk18on:1.85'
+    testImplementation 'org.bouncycastle:bcprov-jdk18on:1.85'
+    testImplementation 'org.bouncycastle:bctls-jdk18on:1.85'
     testImplementation 'commons-codec:commons-codec:1.18.0'
     testImplementation 'org.hamcrest:hamcrest:3.0'
-    testImplementation 'org.jacoco:org.jacoco.core:0.8.13'
-    testImplementation 'org.jacoco:org.jacoco.report:0.8.13'
+    testImplementation 'org.jacoco:org.jacoco.core:0.8.15'
+    testImplementation 'org.jacoco:org.jacoco.report:0.8.15'
 }
 
 defaultTasks 'release'
@@ -221,11 +246,11 @@ task buildAwsLc {
                 throw new GradleException("aws-lc dir empty! run 'git submodule update --init --recursive' to populate.")
             }
         }
-        exec {
+        execOps.exec {
             workingDir awslcSrcPath
             commandLine "git", "fetch", "--tags"
         }
-        exec {
+        execOps.exec {
             workingDir awslcSrcPath
             commandLine "git", "checkout", awsLcGitVersionId
         }
@@ -235,7 +260,7 @@ task buildAwsLc {
     }
 
     doLast {
-        exec {
+        execOps.exec {
             workingDir awslcSrcPath
             executable cmakeBin
             args "-B${cMakeBuildDir}"
@@ -265,7 +290,7 @@ task buildAwsLc {
 
             args '.'
         }
-        exec {
+        execOps.exec {
             workingDir awslcSrcPath
             commandLine 'make', '-j', Runtime.runtime.availableProcessors(), '-C', "${cMakeBuildDir}", 'install'
         }
@@ -287,7 +312,8 @@ def getStagedArtifact(platformClassifier, destDir) {
     println "Loaded staging id is " + stagingProperties['staging.id']
     def repoBase = "https://aws.oss.sonatype.org/content/repositories/" + stagingProperties['staging.id']
     mkdir "${destDir}"
-    exec {
+    def execOps = objects.newInstance(InjectedExecOps).execOps
+    execOps.exec {
         workingDir "${destDir}"
         commandLine 'wget', "${repoBase}/software/amazon/cryptools/${projectName}/${version}/${prebuiltJarFileName}"
     }
@@ -386,7 +412,7 @@ task build_objects {
     outputs.file("${buildDir}/cmake/AmazonCorrettoCryptoProvider.jar")
 
     doLast {
-      exec {
+      execOps.exec {
         workingDir "${buildDir}/cmake"
 
         commandLine 'make', '-j', Runtime.runtime.availableProcessors(), 'accp-jar'
@@ -439,7 +465,7 @@ task accp_javadoc(type: Jar) {
     dependsOn executeCmake, create_javadoc_folder
     doFirst {
         mkdir "${buildDir}/lib"
-        exec {
+        execOps.exec {
             workingDir "${buildDir}/cmake"
             commandLine 'make', 'javadoc'
         }
@@ -456,7 +482,7 @@ task src_jar {
     outputs.file("${buildDir}/lib/AmazonCorrettoCryptoProvider-sources.jar")
     doLast {
         mkdir "${buildDir}/lib"
-        exec {
+        execOps.exec {
             workingDir "${buildDir}/cmake"
             commandLine 'make', 'accp-jar-source'
         }
@@ -467,6 +493,24 @@ task src_jar {
             into "${buildDir}/lib"
         }
     }
+}
+
+// Copies build/lib jars to build/release under their Maven Central names; build/lib keeps the
+// unversioned names that fakePublish and tests/ci scripts expect.
+task release_jars(type: Copy) {
+    dependsOn build, src_jar, accp_javadoc
+    // accp_javadoc does not depend on the generated hash SPI sources that build_objects creates.
+    accp_javadoc.mustRunAfter build
+    def projectName = isFips ? project.name + "-FIPS" : project.name
+    def prefix = "${projectName}-${version}"
+    from("${buildDir}/lib") {
+        include 'AmazonCorrettoCryptoProvider.jar'
+        include 'AmazonCorrettoCryptoProvider-sources.jar'
+        include 'AmazonCorrettoCryptoProvider-javadoc.jar'
+    }
+    into "${buildDir}/release"
+    rename '^AmazonCorrettoCryptoProvider\\.jar$', "${prefix}-${osdetector.classifier}.jar"
+    rename '^AmazonCorrettoCryptoProvider-(sources|javadoc)\\.jar$', "${prefix}-\$1.jar"
 }
 
 task test_extra_checks_exec(type: Exec) {
@@ -611,28 +655,28 @@ task coverage_cpp_report {
         mkdir "${buildDir}/reports/cpp"
     }
     doLast {
-        exec {
+        execOps.exec {
             workingDir "${buildDir}/cmake-coverage"
             commandLine 'lcov', '--capture', '--directory', "${buildDir}/cmake-coverage/CMakeFiles/amazonCorrettoCryptoProvider.dir/csrc", '--output-file', "${buildDir}/cmake-coverage/coverage.info", '--rc', 'lcov_branch_coverage=1', '--ignore-errors', lcovIgnore
         }
         // Convert absolute to relative paths
-        exec {
+        execOps.exec {
             workingDir "${buildDir}/cmake-coverage"
             commandLine 'perl', '-i', '-pe', "s[^SF:${projectDir}/*][SF:]", "${buildDir}/cmake-coverage/coverage.info"
         }
         // lcov captures coverage data for inline functions in system headers; strip this out to avoid
         // polluting our metrics with unused STL code.
-        exec {
+        execOps.exec {
             workingDir "${buildDir}/cmake-coverage"
             commandLine 'lcov', '-e', "${buildDir}/cmake-coverage/coverage.info", 'csrc/*', '--rc', 'lcov_branch_coverage=1', '--ignore-errors', lcovIgnore
             standardOutput = new FileOutputStream("${buildDir}/reports/cpp/coverage.info")
         }
-        exec {
+        execOps.exec {
             workingDir "${buildDir}/cmake-coverage"
             commandLine 'gcovr', '-r', "${projectDir}", '--xml'
             standardOutput = new FileOutputStream("${buildDir}/reports/cpp/cobertura.xml")
         }
-        exec {
+        execOps.exec {
              workingDir projectDir
              commandLine 'genhtml', '-o', "${buildDir}/reports/cpp", '--rc', 'genhtml_branch_coverage=1', "${buildDir}/reports/cpp/coverage.info", '--ignore-errors', lcovIgnore
         }
@@ -758,17 +802,37 @@ task fakePublish {
 
 }
 
+// Both publication paths below publish the same coordinates, so the POM metadata lives in one
+// place rather than being repeated per publication.
+def configureAccpPom(pom, boolean fips) {
+    pom.name = fips ? 'Amazon Corretto Crypto Provider (FIPS)' : 'Amazon Corretto Crypto Provider'
+    pom.description = getDescriptionForPom(fips)
+    pom.url = 'https://github.com/corretto/amazon-corretto-crypto-provider'
+    pom.licenses {
+        license {
+            name = 'The Apache License, Version 2.0'
+            url = 'http://www.apache.org/licenses/LICENSE-2.0.txt'
+        }
+    }
+    pom.scm {
+        url = 'https://github.com/corretto/amazon-corretto-crypto-provider.git'
+        connection = 'scm:git:git@github.com:corretto/amazon-corretto-crypto-provider.git'
+        developerConnection = 'scm:git:git@github.com:corretto/amazon-corretto-crypto-provider.git'
+    }
+    pom.developers {
+        developer {
+            id = 'amazonwebservices'
+            organization = 'Amazon Web Services'
+            organizationUrl = 'https://aws.amazon.com'
+        }
+    }
+}
+
 if (project.hasProperty('jcecertAlias')) {
     publishing {
         publications {
             mavenJava(MavenPublication) {
-                def pomName = "Amazon Corretto Crypto Provider"
-                if (isFips) {
-                    artifactId = project.name + "-FIPS"
-                    pomName = pomName + " (FIPS)"
-                } else {
-                    artifactId = project.name
-                }
+                artifactId = isFips ? project.name + "-FIPS" : project.name
                 def fakeMavenBase = "${buildDir}/fake_maven/${artifactId}-${version}-"
                 def x86Jar = "${fakeMavenBase}linux-x86_64.jar"
                 def aarch64Jar = "${fakeMavenBase}linux-aarch_64.jar"
@@ -786,33 +850,14 @@ if (project.hasProperty('jcecertAlias')) {
                 artifact source: file(javadocJar),classifier:"javadoc",extension:"jar"
                 artifact source: file(sourceJar),classifier:"sources",extension:"jar"
 
-                pom {
-                    name = pomName
-                    description = getDescriptionForPom(isFips)
-                    url = 'https://github.com/corretto/amazon-corretto-crypto-provider'
-                    licenses {
-                        license {
-                            name = 'The Apache License, Version 2.0'
-                            url = 'http://www.apache.org/licenses/LICENSE-2.0.txt'
-                        }
-                    }
-                    scm {
-                        url = 'https://github.com/corretto/amazon-corretto-crypto-provider.git'
-                        connection = 'scm:git:git@github.com:corretto/amazon-corretto-crypto-provider.git'
-                        developerConnection = 'scm:git:git@github.com:corretto/amazon-corretto-crypto-provider.git'
-                    }
-                    developers {
-                        developer {
-                            id = 'amazonwebservices'
-                            organization = 'Amazon Web Services'
-                            organizationUrl = 'https://aws.amazon.com'
-                        }
-                    }
-                }
+                configureAccpPom(pom, isFips)
             }
         }
     }
 
+    // Dead as of the OSSRH shutdown on 2025-06-30: aws.oss.sonatype.org no longer resolves, so this
+    // block and the two staging tasks below cannot publish. Only the internal CodePipeline invokes
+    // them, so they stay until it is retired in favour of the release workflow's Portal publishing.
     nexusPublishing {
         repositories {
             sonatype {
@@ -864,6 +909,38 @@ if (project.hasProperty('jcecertAlias')) {
             ant.fail('Insufficient configuration for signing')
         }
     }
+}
+
+// Maven Central Portal metadata. Gradle only generates the POM and the empty main jar here; the
+// release workflow's sign job signs them with the platform jars, and tests/ci/release/portal_bundle.py
+// assembles the upload bundle there without running Gradle.
+def accpArtifactId = isFips ? project.name + '-FIPS' : project.name
+def jarPrefix = "${accpArtifactId}-${version}"
+
+publishing {
+    publications {
+        centralPortal(MavenPublication) {
+            artifactId = accpArtifactId
+            // The main artifact is an empty jar: ACCP ships native code, so every jar with
+            // content carries a platform classifier.
+            artifact emptyJar
+            configureAccpPom(pom, isFips)
+        }
+    }
+}
+
+// Carries the POM and empty main jar to build/portal-metadata under their Maven Central names, unsigned.
+// The release workflow uploads that directory as its own artifact, so the sign job gets exactly these two
+// files without matching them by name.
+task release_portal_metadata(type: Copy) {
+    dependsOn generatePomFileForCentralPortalPublication, emptyJar
+    from(generatePomFileForCentralPortalPublication.destination) {
+        rename '.*', "${jarPrefix}.pom"
+    }
+    from(emptyJar.archiveFile) {
+        rename '.*', "${jarPrefix}.jar"
+    }
+    into "${buildDir}/portal-metadata"
 }
 
 task clean(overwrite: true, type: Delete) {
@@ -927,32 +1004,21 @@ task generateEclipseClasspath {
     } // doLast
 } // generateEclipseClasspath
 
-// Exclude the JDK17Plus Folder when the target is below 17 or between 18-20 to exclude code containing the KEM API
-// as the KEM API was introduced in JDK 21 and backported to JDK 17
-def shouldExcludeJdk17Plus = {
-    def targetJdk = targetJdkVersion as Integer
-    return targetJdk < 17 || (targetJdk >= 18 && targetJdk < 21)
-}
-
 // Defining sourceSets will make gradle find the correct main and test folders,
 // instead of the default 'src/main/java' and 'src/test/java'.
 // This helps IDEs like IntelliJ that import Gradle projects to load and setup ACCP correctly
-// with indexing and code navigation.
+// with indexing and code navigation. The jdk17plus overlay is always included here to match the
+// always-Multi-Release cmake build; gradle does not compile these sourceSets (compileJava is
+// disabled below), so including the KEM-API code is purely for IDE indexing.
 sourceSets {
     main {
         java {
             srcDirs 'src', 'template-src', 'build/cmake/generated-java'
-            if (shouldExcludeJdk17Plus()) {
-                exclude '**/jdk17plus/**'
-            }
         }
     }
     test {
         java {
             srcDirs 'tst'
-            if (shouldExcludeJdk17Plus()) {
-                exclude '**/jdk17plus/**'
-            }
         }
     }
 }

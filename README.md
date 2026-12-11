@@ -53,6 +53,8 @@ Cipher algorithms:
     * AES_\<n\>/CBC/ISO10126Padding, where n can be 128, 192, or 256
 * AES/CFB/NoPadding
     * AES_\<n\>/CFB/NoPadding, where n can be 128 or 256
+* AES/CTR/NoPadding
+    * AES_\<n\>/CTR/NoPadding, where n can be 128, 192, or 256
 * RSA/ECB/NoPadding
 * RSA/ECB/PKCS1Padding
 * RSA/ECB/OAEPPadding
@@ -65,6 +67,10 @@ Signature algorithms:
 * SHA256withRSA
 * SHA384withRSA
 * SHA512withRSA
+* SHA3-224withRSA
+* SHA3-256withRSA
+* SHA3-384withRSA
+* SHA3-512withRSA
 * NONEwithECDSA
 * SHA1withECDSA
 * SHA1withECDSAinP1363Format
@@ -79,33 +85,39 @@ Signature algorithms:
 * RSASSA-PSS
 * NONEwithRSASSA-PSS
 * NONEwithRSA
-* ED25519
-* ED25519ph
-* NONEwithED25519ph
-* ML-DSA
-* ML-DSA-ExtMu
+* Ed25519 (also registered under the alias EdDSA)
+* Ed25519ph
+* NONEwithEd25519ph
+* ML-DSA, ML-DSA-ExtMu
 
 KeyPairGenerator:
 * EC
 * RSA
-* ED25519
-* X25519 (JDK 12+)
+* Ed25519 (also registered under the alias EdDSA)
+* X25519 (JDK 12+, also registered under the alias XDH)
+* ML-DSA, ML-DSA-44, ML-DSA-65, ML-DSA-87
+* ML-KEM, ML-KEM-512, ML-KEM-768, ML-KEM-1024 (JDK 17 or 21+, also see [ML-KEM Considerations](#ml-kem-considerations))
 
 KeyGenerator:
 * AES
 
 KeyAgreement:
 * ECDH
-* X25519 (JDK 12+)
+* X25519 (JDK 12+, also registered under the alias XDH)
 
 KEM algorithms:
-* ML-KEM (JDK 17+ LTS, also see [ML-KEM Considerations](#ml-kem-considerations))
+* ML-KEM, ML-KEM-512, ML-KEM-768, ML-KEM-1024 (JDK 17 or 21+, also see [ML-KEM Considerations](#ml-kem-considerations))
 
 SecretKeyFactory:
 * HkdfWithHmacSHA1
 * HkdfWithHmacSHA256
 * HkdfWithHmacSHA384
 * HkdfWithHmacSHA512
+* PBKDF2WithHmacSHA1
+* PBKDF2WithHmacSHA224
+* PBKDF2WithHmacSHA256
+* PBKDF2WithHmacSHA384
+* PBKDF2WithHmacSHA512
 * ConcatenationKdfWithSHA256
 * ConcatenationKdfWithSHA384
 * ConcatenationKdfWithSHA512
@@ -121,8 +133,10 @@ SecureRandom:
 KeyFactory:
 * EC
 * RSA
-* ED25519 (JDK 15+). Please refer to [system properties](https://github.com/corretto/amazon-corretto-crypto-provider#other-system-properties) for more information.
-* X25519 (JDK 12+)
+* Ed25519 (JDK 15+, opt-in; also registered under the alias EdDSA). Please refer to [system properties](https://github.com/corretto/amazon-corretto-crypto-provider#other-system-properties) for more information.
+* X25519 (JDK 12+, also registered under the alias XDH)
+* ML-DSA, ML-DSA-44, ML-DSA-65, ML-DSA-87
+* ML-KEM, ML-KEM-512, ML-KEM-768, ML-KEM-1024 (JDK 17 or 21+, also see [ML-KEM Considerations](#ml-kem-considerations))
 
 AlgorithmParameters:
 * EC. Please refer to [system properties](https://github.com/corretto/amazon-corretto-crypto-provider#other-system-properties) for more information.
@@ -137,14 +151,42 @@ Mac algorithms with precomputed key and associated secret key factories (expert 
 
 ### ML-KEM Considerations
 
-JDK's [KEM interface](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/KEM.html) was backported to JDK17, but not to earlier JDK versions. ACCP JARs support all LTS JDK versions since JDK8, so **ACCP's default build configuration and maven artifacts** omit ML-KEM as it relies on the KEM interface. To enable ML-KEM in locally built JARs, you'll need to build with a JDK ≥17 and specify `TARGET_JDK_VERSION` ≥17 like so:
+JDK's [KEM interface](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/KEM.html) was backported to JDK 17 and is GA in JDK 21+, but is absent from other versions (JDK 8-16 and the non-LTS 18-20). ACCP always ships ML-KEM in its Multi-Release JAR (the `jdk17plus` overlay under `META-INF/versions/17`), so ML-KEM is available at runtime on JDK 17 or 21+; on other runtimes the base JAR loads without it. Because the overlay is always built, building ACCP requires a KEM-capable build JDK -- JDK 17 or 21+ (see [Build it yourself](#build-it-yourself)). `TARGET_JDK_VERSION` only selects the base bytecode level (default 8) and no longer gates ML-KEM.
 
+For ML-KEM key generation (`KeyPairGenerator`) and KEM encapsulation (`KEM.newEncapsulator`), any
+caller-supplied `SecureRandom` is accepted but ignored: AWS-LC always draws ML-KEM randomness from
+its own DRBG. Passing a custom `SecureRandom` (for example to force a specific entropy source) has
+no effect on these operations.
+
+The parameter-set-agnostic `ML-KEM` service name lets a `NamedParameterSpec` choose the parameter
+set, mirroring how SunEC's generic `XDH` service accepts either `X25519` or `X448`:
+`KeyPairGenerator.getInstance("ML-KEM")` generates ML-KEM-768 when left uninitialized, and generates
+the named parameter set after `initialize(new NamedParameterSpec("ML-KEM-512"))`. The
+parameter-set-specific `ML-KEM-512`/`ML-KEM-768`/`ML-KEM-1024` generators stay bound to their own
+parameter set and reject a spec naming a different one with `InvalidAlgorithmParameterException`,
+rather than silently returning a key of the wrong parameter set. When the caller obtained the
+generator without naming a provider (`KeyPairGenerator.getInstance("ML-KEM-768")`), that rejection is
+what lets the JCA fail over to another provider; a caller that named ACCP explicitly
+(`KeyPairGenerator.getInstance("ML-KEM-768", accp)`) sees the exception instead, since the JCA has no
+other provider to try.
+
+A PKCS#8 ML-KEM private key carries one of the three formats in
+[RFC 9935 Section 6](https://datatracker.ietf.org/doc/html/rfc9935#section-6). ACCP imports the
+`seed` and `expandedKey` formats in every build. It rejects the `both` format with
+`InvalidKeySpecException`, because no AWS-LC version ACCP pins decodes that one.
+
+This matters because `both` is what BouncyCastle's `getEncoded()` returns by default. Ask a
+BouncyCastle key for one of the other two formats before importing it:
+
+```java
+MLKEMPrivateKey bcPriv = (MLKEMPrivateKey) bcKeyPair.getPrivate();
+byte[] pkcs8 = bcPriv.getPrivateKey(false).getEncoded(); // expandedKey; true gives seed
+PrivateKey accpPriv =
+    KeyFactory.getInstance("ML-KEM-768", accp).generatePrivate(new PKCS8EncodedKeySpec(pkcs8));
 ```
-./gradlew -DTARGET_JDK_VERSION=17 build
-``` 
 
 # Notes on ACCP-FIPS
-ACCP-FIPS is a variation of ACCP which uses AWS-LC-FIPS 2.x as its cryptographic module. This version of AWS-LC-FIPS has FIPS certificate [4816](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/4816).
+ACCP-FIPS is a variation of ACCP which uses AWS-LC-FIPS 4.x as its cryptographic module. This version of AWS-LC-FIPS has FIPS certificates [5595](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5595) (dynamic) and [5596](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5596) (static).
 
 Version 2.3.0 is the first release of ACCP-FIPS. The Maven coordinates for
 ACCP-FIPS are the same as ACCP with one difference that ACCP-FIPS's
@@ -165,7 +207,7 @@ ACCP did not track a FIPS branch/release version of AWS-LC until ACCP v2.3.0. Be
 | 2.4.0               | 1.30.1         | 2.0.13              |
 | 2.4.1               | 1.30.1         | 2.0.13              |
 | 2.5.0               | 1.47.0         | 3.0.0               |
-| 2.6.0               | 1.72.0         | 3.1.0               |
+| 2.6.0               | 5.12.0         | 4.2.0               |
 
 Notable differences between ACCP and ACCP-FIPS:
 * ACCP uses [the latest release of AWS-LC](https://github.com/aws/aws-lc/releases), whereas, ACCP-FIPS uses [a timestamped FIPS branch of AWS-LC](https://github.com/aws/aws-lc/branches).
@@ -174,6 +216,7 @@ Notable differences between ACCP and ACCP-FIPS:
 * In FIPS-mode, RSA keys are limited to 2048, 3072, or 4096 bits in size with public exponent F4.
 * Due to the fact that an older branch of AWS-LC is used in FIPS-mode, there will be performance differences between ACCP and ACCP-FIPS. We highly recommend performing detailed performance testing of your application if you choose to experiment with ACCP-FIPS.
 * Between versions 2.1.0 and 2.3.3 (inclusive), ACCP-FIPS does not register SecureRandom by default due to the performance of AWS-LC’s entropy source in FIPS-mode, with older versions of AWS-LC. Since version 2.4.0, ACCP-FIPS behaves as ACCP: it registers SecureRandom from AWS-LC by default. [A system property](https://github.com/corretto/amazon-corretto-crypto-provider#other-system-properties) is available to change the default behavior.
+* ACCP-FIPS cannot *serialize* an ML-KEM private key in the seed format of [RFC 9935](https://datatracker.ietf.org/doc/html/rfc9935#section-6): the `KEM_KEY` of the AWS-LC-FIPS release ACCP-FIPS links has no field in which to retain the keygen seed, so `PrivateKey.getEncoded()` emits the `expandedKey` CHOICE where ACCP emits `seed`. Both CHOICEs are still *parsed* in every build, so a seed-format key imported through `KeyFactory` works everywhere; it simply re-encodes to the expanded form under FIPS. ACCP supplies the seed decoder itself, since the FIPS module decodes only the `expandedKey` CHOICE. For well-formed keys this is the only intended behavioral difference in ML-KEM key handling between the FIPS and non-FIPS builds, and it goes away when ACCP-FIPS moves to an AWS-LC-FIPS release whose `KEM_KEY` retains the seed. Builds configured with `-DEXPERIMENTAL_FIPS=1` track the non-FIPS AWS-LC branch and so are unaffected.
 
 ACCP-FIPS is only supported on the following platforms:
 
@@ -185,7 +228,7 @@ ACCP-FIPS is only supported on the following platforms:
 # Compatibility & Requirements
 ACCP has the following requirements:
 * JDK8 or newer (This includes both OracleJDK and [Amazon Corretto](https://aws.amazon.com/corretto/))
-* Linux (x86-64 or arm64) or MacOs running on x86_64 (also known as x64 or AMD64)
+* One of the platforms listed under [Platform Support](#platform-support) below
 
 ## JDK 25+ Native Access
 Starting with JDK 25, the JVM [warns](https://openjdk.org/jeps/472) when native libraries are loaded without explicit native access enabled.
@@ -198,6 +241,42 @@ To suppress these warnings when using ACCP, add the following JVM argument as de
 Or, if you're producing an executable JAR, you can update the JAR manifest as described [here](https://docs.oracle.com/en/java/javase/25/docs/specs/jar/jar.html#jar-manifest).
 
 This flag/manifest update will become required in a future JDK release when native access is denied by default.
+
+# Platform Support
+
+## Supported Platforms
+
+"Supported" means the platform is tested in CI before every release. The two platforms get there
+differently, so the minimum version each row names is not the same kind of guarantee:
+
+* **Linux** is built and smoke-tested by the release pipeline itself, which pins its build image
+  (currently Amazon Linux 2). "Minimum glibc" is the oldest glibc a published `.so` is linked
+  against; glibc's symbol versioning is forward-only, so a host with an older glibc cannot load a
+  binary built against a newer one. This floor is a deliberate choice and changes only when
+  announced here and in the [CHANGELOG](./CHANGELOG.md).
+* **macOS** is tested by [`macos_ci_jobs.yml`](./.github/workflows/macos_ci_jobs.yml) on every pull
+  request, but against GitHub's `macos-latest-large` / `macos-latest-xlarge` runner images, which
+  GitHub moves forward on its own schedule rather than ACCP pinning them. The macOS version below
+  is whatever those images currently are, not a floor ACCP has committed to. For the current
+  mapping, see GitHub's
+  [supported runners reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#supported-runners-and-hardware-resources).
+
+| OS    | CPU     | Minimum version                              | FIPS support |
+|-------|---------|-----------------------------------------------|--------------|
+| Linux | x86-64  | glibc 2.26 (Amazon Linux 2)                  | Yes, since 2.3.0 |
+| Linux | aarch64 | glibc 2.26 (Amazon Linux 2)                  | Yes, since 2.3.0 |
+| macOS | x86-64  | macOS 26 (see note below)                    | Not supported |
+| macOS | aarch64 | macOS 26 (see note below)                    | Not supported |
+
+
+## Other platforms
+
+Any other OS/CPU/libc combination is not built or tested by ACCP's release pipeline or CI. ACCP
+may load and run there, but problems are not prioritized, and we make no compatibility guarantee.
+We welcome contributions that improve the experience on these platforms.
+
+If you'd like to see a platform added to the supported list, please open an
+[issue](https://github.com/corretto/amazon-corretto-crypto-provider/issues/new/choose) for discussion.
 
 # Using the provider
 ## Installation
@@ -299,7 +378,10 @@ The JARs we publish via Maven and our official [releases](https://github.com/cor
 but yours will not be.*
 
 Building this provider requires a 64 bit Linux or MacOS build system with the following prerequisites installed:
-* OpenJDK 10 or newer
+* A JDK that exposes the `javax.crypto.KEM` API: JDK 21+, or a KEM-backported JDK 17 (for example
+  [Amazon Corretto 17](https://aws.amazon.com/corretto/)). Build JDKs older than 17 are no longer
+  supported -- ACCP always builds the ML-KEM Multi-Release overlay, so the build fails fast if the
+  build JDK lacks the KEM API. (The built provider still runs on JDK 8+.)
 * [cmake](https://cmake.org/) 3.8 or newer
 * C++ build chain
 * [lcov](http://ltp.sourceforge.net/coverage/lcov.php) for coverage metrics

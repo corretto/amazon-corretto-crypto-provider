@@ -167,14 +167,14 @@ public final class AmazonCorrettoCryptoProvider extends java.security.Provider {
     addService("KeyPairGenerator", "EC", "EcGen");
 
     if (shouldRegisterMLDSA) {
-      addService("KeyPairGenerator", "ML-DSA", "MlDsaGen$MlDsaGen44");
+      addService("KeyPairGenerator", "ML-DSA", "MlDsaGen$MlDsaGenGeneric");
       addService("KeyPairGenerator", "ML-DSA-44", "MlDsaGen$MlDsaGen44");
       addService("KeyPairGenerator", "ML-DSA-65", "MlDsaGen$MlDsaGen65");
       addService("KeyPairGenerator", "ML-DSA-87", "MlDsaGen$MlDsaGen87");
     }
 
     if (shouldRegisterMLKEM) {
-      addService("KeyPairGenerator", "ML-KEM", "MlKemGen$MlKemGen768");
+      addService("KeyPairGenerator", "ML-KEM", "MlKemGen$MlKemGenGeneric");
       addService("KeyPairGenerator", "ML-KEM-512", "MlKemGen$MlKemGen512");
       addService("KeyPairGenerator", "ML-KEM-768", "MlKemGen$MlKemGen768");
       addService("KeyPairGenerator", "ML-KEM-1024", "MlKemGen$MlKemGen1024");
@@ -211,6 +211,16 @@ public final class AmazonCorrettoCryptoProvider extends java.security.Provider {
         "AES_128/CBC",
         "AES_192/CBC",
         "AES_256/CBC");
+
+    addService(
+        "Cipher",
+        "AES/CTR",
+        "AesCtrSpi",
+        true,
+        singletonMap("SupportedModes", "CTR"),
+        "AES_128/CTR",
+        "AES_192/CTR",
+        "AES_256/CTR");
 
     addService("Cipher", "RSA/ECB/NoPadding", "RsaCipher$NoPadding");
     addService("Cipher", "RSA/ECB/Pkcs1Padding", "RsaCipher$Pkcs1");
@@ -291,6 +301,15 @@ public final class AmazonCorrettoCryptoProvider extends java.security.Provider {
           addService("Signature", algorithm + EvpSignatureBase.P1363_FORMAT_SUFFIX, className);
         }
       }
+    }
+
+    // PKCS#1 v1.5 RSA signatures with the SHA3 family. The JCA algorithm names retain the hyphen
+    // (e.g. "SHA3-256withRSA"), which isn't a legal Java identifier, so the backing classes use an
+    // underscore (e.g. EvpSignature$SHA3_256withRSA).
+    for (final String sha3 : asList("SHA3-224", "SHA3-256", "SHA3-384", "SHA3-512")) {
+      final String algorithm = format("%swithRSA", sha3);
+      final String className = format("EvpSignature$%swithRSA", sha3.replace("-", "_"));
+      addService("Signature", algorithm, className);
     }
 
     addService("Signature", "RSASSA-PSS", "EvpSignature$RSASSA_PSS");
@@ -618,7 +637,7 @@ public final class AmazonCorrettoCryptoProvider extends java.security.Provider {
 
     this.shouldRegisterEd25519ph = (!isFips() || isExperimentalFips());
 
-    this.shouldRegisterMLDSA = (!isFips() || isExperimentalFips());
+    this.shouldRegisterMLDSA = true;
 
     this.shouldRegisterAesCfb = (!isFips() || isExperimentalFips());
 
@@ -937,12 +956,16 @@ public final class AmazonCorrettoCryptoProvider extends java.security.Provider {
     return getKeyFactory(EvpKeyType.valueOf(keyType));
   }
 
-  // This is just a convenience method to provide syntactic sugar to callers
+  // Converts |key| to an EvpKey for internal use by ACCP's SPIs. A key that had to be converted is
+  // marked ephemeral so the SPI releases its native memory as soon as it is done with it; an
+  // EvpKey the caller passed in is returned as-is and never marked ephemeral.
   EvpKey translateKey(Key key, EvpKeyType keyType) throws InvalidKeyException {
     if (key instanceof EvpKey) {
       return (EvpKey) key;
     } else {
-      return (EvpKey) getKeyFactory(keyType).translateKey(key);
+      final EvpKey result = (EvpKey) getKeyFactory(keyType).translateKey(key);
+      result.setEphemeral(true);
+      return result;
     }
   }
 
