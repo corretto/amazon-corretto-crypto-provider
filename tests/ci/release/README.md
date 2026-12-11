@@ -8,7 +8,7 @@ signs, smoke-tests, and stages ACCP release jars. It runs only on the CodeBuild-
 |---|---|
 | `sign.sh` | JCE-signs (`jarsigner`) each platform jar and GPG-signs every jar and the POM, then verifies both |
 | `publish.sh` | Uploads a Central Portal bundle as a `USER_MANAGED` deployment, waits for `VALIDATED`, and (with `STAGED_JARS_DIR`) downloads the staged platform jars back and checks they match the bundle |
-| `smoke-test.sh` | Runs the smoke tests against one platform jar; shared by the `smoke-test` and staged-test jobs |
+| `smoke-test.sh` | Runs the smoke tests against one platform jar; shared by the `smoke-test`, staged-test, and `post-release-validation` jobs |
 | `portal_bundle.py` | Assembles the signed files into one Portal bundle per artifact (FIPS and non-FIPS), with checksums. Fails if any file lacks a signature. Runs in place of Gradle on the `sign` runner, which can read the signing secrets |
 | `ReleaseSmokeTest.java`, `ReleaseSmokeTestMlKem.java` | Load a signed platform jar as the JCA provider and check it works |
 | `signing-key.asc` | Public half of the production GPG key, committed to avoid a keyserver dependency in `sign.sh` |
@@ -36,6 +36,16 @@ exposure short, `delete-staged-artifact` removes it as soon as the staged tests 
 has one-day retention in case that job never runs. Apart from this artifact, the Portal upload is the
 only place signed jars leave the `sign` job, and a `USER_MANAGED` deployment is visible only to the
 publishing account until someone publishes it.
+
+## Post-release validation
+
+`.github/workflows/post-release-validation.yml` is dispatched by hand with a `version` input, after a release
+is promoted in the Central Portal. It downloads each platform jar from Maven Central and runs
+`smoke-test.sh` on JDK 17 and 25, on GitHub-hosted runners (linux x86_64 and aarch64, FIPS and non-FIPS, and
+macOS arm64). The download retries for about 10 minutes to cover the delay before the files appear. The
+`example-tests` job runs `examples/gradle-kt-dsl/run-tests.sh` for the version on JDK 11 and 17 on the same
+three platforms. It resolves the release through Gradle and tests both the non-FIPS and FIPS jars (the example
+skips FIPS on macOS). It runs in parallel with the smoke tests, and the script retries until the jars appear.
 
 ## What each check covers
 
