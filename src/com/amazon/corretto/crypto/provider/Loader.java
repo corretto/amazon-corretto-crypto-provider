@@ -13,7 +13,6 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
-import java.nio.file.attribute.UserPrincipal;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Properties;
@@ -430,22 +429,7 @@ final class Loader {
     throw new AssertionError("Unable to read enough entropy");
   }
 
-  private static void verifyDirectoryOwnershipAndPermissions(Path directory) throws IOException {
-    UserPrincipal directoryOwner = Files.getOwner(directory);
-    String currentUsername = System.getProperty("user.name");
-    UserPrincipal currentUser =
-        FileSystems.getDefault()
-            .getUserPrincipalLookupService()
-            .lookupPrincipalByName(currentUsername);
-
-    if (!directoryOwner.equals(currentUser)) {
-      throw new IOException(
-          "Directory ownership mismatch. Expected: "
-              + currentUser.getName()
-              + ", Found: "
-              + directoryOwner.getName());
-    }
-
+  private static void verifyDirectoryPermissions(Path directory) throws IOException {
     Set<PosixFilePermission> actualPerms = Files.getPosixFilePermissions(directory);
     Set<PosixFilePermission> expectedPerms = SELF_OWNER_FILE_PERMISSIONS.value();
     if (!actualPerms.equals(expectedPerms)) {
@@ -464,6 +448,10 @@ final class Loader {
   private static synchronized Path createPrivateTmpDir(final String prefix) throws IOException {
     final Path systemTempDir =
         Paths.get(getProperty(PROPERTY_TMP_DIR, System.getProperty("java.io.tmpdir")));
+
+    // Ensure the parent exists. Only the leaf directory below needs to be private and atomically
+    // created, so this is a no-op in the common case where the system temp dir already exists.
+    Files.createDirectories(systemTempDir);
 
     final int RETRY_LIMIT = 10;
     int attempt = 0;
@@ -490,9 +478,13 @@ final class Loader {
 
         final Path privateDirFullPath = systemTempDir.resolve(privateTempDir.toString());
 
-        final Path result =
-            Files.createDirectories(privateDirFullPath, SELF_OWNER_FILE_PERMISSIONS);
-        verifyDirectoryOwnershipAndPermissions(result);
+        // Files.createDirectory atomically creates the directory and fails with
+        // FileAlreadyExistsException if anything already exists at this path. A successful return
+        // therefore guarantees this process created the directory, so it is owned by our effective
+        // UID. We deliberately do not look up the owner by user name: that fails for UIDs with no
+        // passwd entry (e.g. arbitrary-UID containers), where the JDK reports user.name as "?".
+        final Path result = Files.createDirectory(privateDirFullPath, SELF_OWNER_FILE_PERMISSIONS);
+        verifyDirectoryPermissions(result);
         if (DebugFlag.VERBOSELOGS.isEnabled()) {
           LOG.log(Level.FINE, "Created temporary library directory");
         }
