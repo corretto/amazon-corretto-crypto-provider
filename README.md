@@ -225,6 +225,40 @@ ACCP-FIPS is only supported on the following platforms:
 | `linux-x86_64` | 2.3.0 |
 | `linux-aarch_64` | 2.3.0 |
 
+## What ACCP-FIPS does and does not give you
+
+ACCP-FIPS gives your application a FIPS-validated cryptographic module. It does not make your
+application FIPS compliant.
+
+AWS does not assess, verify, or attest to the compliance posture of an application that uses
+ACCP-FIPS. You own that diligence, and so does whoever audits you. This README and the certificate
+numbers above are what we publish; we do not issue written statements about how ACCP-FIPS behaves in
+a particular deployment or alongside a particular set of other providers.
+
+The [standard installation](#configuration) registers ACCP-FIPS as the highest priority provider,
+so every JCA caller in the JVM reaches it first. That includes a JSSE implementation such as
+SunJSSE. For the algorithms ACCP registers, a TLS connection over SunJSSE takes its cryptography
+from the validated module.
+
+When a caller asks for an algorithm ACCP does not register, the JCA moves on to the next provider
+in the list, and that provider is not a validated module. Check which algorithms your application
+and its dependencies request against the [list above](#supported-algorithms).
+
+Anything layered on top of ACCP-FIPS is yours to check as well. A third-party JSSE or crypto library
+may take some of its cryptography from its own internal implementations rather than from the JCA,
+and no provider you install changes that.
+
+ACCP registers algorithms that FIPS does not approve, and the FIPS build registers them too. Ask the
+FIPS build for MD5 and it answers:
+
+```java
+// Prints "AmazonCorrettoCryptoProvider" under ACCP-FIPS.
+System.out.println(MessageDigest.getInstance("MD5").getProvider().getName());
+```
+
+Your compliance posture therefore turns on which algorithms your application requests, not only on
+which provider you installed.
+
 # Compatibility & Requirements
 ACCP has the following requirements:
 * JDK8 or newer (This includes both OracleJDK and [Amazon Corretto](https://aws.amazon.com/corretto/))
