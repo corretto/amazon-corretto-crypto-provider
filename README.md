@@ -255,9 +255,9 @@ differently, so the minimum version each row names is not the same kind of guara
   binary built against a newer one. This floor is a deliberate choice and changes only when
   announced here and in the [CHANGELOG](./CHANGELOG.md).
 * **macOS** is tested by [`macos_ci_jobs.yml`](./.github/workflows/macos_ci_jobs.yml) on every pull
-  request, but against GitHub's `macos-latest-large` / `macos-latest-xlarge` runner images, which
-  GitHub moves forward on its own schedule rather than ACCP pinning them. The macOS version below
-  is whatever those images currently are, not a floor ACCP has committed to. For the current
+  request, but against GitHub's `macos-latest-xlarge` runner image, which GitHub moves forward on
+  its own schedule rather than ACCP pinning it. The macOS version below is whatever that image
+  currently is, not a floor ACCP has committed to. For the current
   mapping, see GitHub's
   [supported runners reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#supported-runners-and-hardware-resources).
 
@@ -265,7 +265,6 @@ differently, so the minimum version each row names is not the same kind of guara
 |-------|---------|-----------------------------------------------|--------------|
 | Linux | x86-64  | glibc 2.26 (Amazon Linux 2)                  | Yes, since 2.3.0 |
 | Linux | aarch64 | glibc 2.26 (Amazon Linux 2)                  | Yes, since 2.3.0 |
-| macOS | x86-64  | macOS 26 (see note below)                    | Not supported |
 | macOS | aarch64 | macOS 26 (see note below)                    | Not supported |
 
 
