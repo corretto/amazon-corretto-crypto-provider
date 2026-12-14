@@ -225,15 +225,15 @@ ACCP-FIPS is only supported on the following platforms:
 | `linux-x86_64` | 2.3.0 |
 | `linux-aarch_64` | 2.3.0 |
 
-## What ACCP-FIPS does and does not give you
+## What ACCP-FIPS does and does not provide
 
-ACCP-FIPS gives your application a FIPS-validated cryptographic module. It does not make your
-application FIPS compliant.
+ACCP-FIPS provides a FIPS-validated cryptographic module. It does not by itself make an application
+that uses it FIPS compliant.
 
-AWS does not assess, verify, or attest to the compliance posture of an application that uses
-ACCP-FIPS. You own that diligence, and so does whoever audits you. This README and the certificate
-numbers above are what we publish; we do not issue written statements about how ACCP-FIPS behaves in
-a particular deployment or alongside a particular set of other providers.
+AWS does not assess, verify, or attest to the compliance posture of a non-AWS application that uses
+ACCP-FIPS. Users and their auditors own that diligence. This README and the certificate numbers
+above are what we publish; we do not issue written statements about how ACCP-FIPS behaves in a
+particular deployment or alongside a particular set of other providers.
 
 The [standard installation](#configuration) registers ACCP-FIPS as the highest priority provider,
 so every JCA caller in the JVM reaches it first. That includes a JSSE implementation such as
@@ -241,23 +241,23 @@ SunJSSE. For the algorithms ACCP registers, a TLS connection over SunJSSE takes 
 from the validated module.
 
 When a caller asks for an algorithm ACCP does not register, the JCA moves on to the next provider
-in the list, and that provider is not a validated module. Check which algorithms your application
-and its dependencies request against the [list above](#supported-algorithms).
+in the list, and that provider might not be a validated module. The algorithms an application and
+its dependencies request are worth checking against the [list above](#supported-algorithms).
 
-Anything layered on top of ACCP-FIPS is yours to check as well. A third-party JSSE or crypto library
+Anything layered on top of ACCP-FIPS needs the same scrutiny. A third-party JSSE or crypto library
 may take some of its cryptography from its own internal implementations rather than from the JCA,
-and no provider you install changes that.
+and no installed provider changes that.
 
-ACCP registers algorithms that FIPS does not approve, and the FIPS build registers them too. Ask the
-FIPS build for MD5 and it answers:
+ACCP registers algorithms that FIPS does not approve, and the FIPS build registers them too. A
+request for MD5 reaches ACCP-FIPS like any other:
 
 ```java
 // Prints "AmazonCorrettoCryptoProvider" under ACCP-FIPS.
 System.out.println(MessageDigest.getInstance("MD5").getProvider().getName());
 ```
 
-Your compliance posture therefore turns on which algorithms your application requests, not only on
-which provider you installed.
+Compliance posture therefore turns on which algorithms an application requests, not only on which
+provider it installs.
 
 # Compatibility & Requirements
 ACCP has the following requirements:
