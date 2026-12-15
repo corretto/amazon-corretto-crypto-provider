@@ -471,8 +471,9 @@ set(C_SRC ${C_SRC} csrc/mldsa_gen.cpp)
 # ML-KEM has an approved implementation in the FIPS branch of AWS-LC that ACCP
 # consumes, so its native sources are compiled for ALL builds (including FIPS).
 # ML-KEM always ships (as the Multi-Release overlay) and its JNI symbols must
-# exist wherever it registers, so these are compiled unconditionally.
-set(C_SRC ${C_SRC} csrc/mlkem_gen.cpp csrc/mlkem_spi.cpp)
+# exist wherever it registers, so these are compiled unconditionally. HPKE
+# registers based on the linked AWS-LC's suites, so it is compiled likewise.
+set(C_SRC ${C_SRC} csrc/mlkem_gen.cpp csrc/mlkem_spi.cpp csrc/hpke.cpp)
 
 add_library(amazonCorrettoCryptoProvider SHARED ${C_SRC})
 
@@ -494,6 +495,9 @@ if(ENABLE_NATIVE_TEST_HOOKS)
 
     add_executable(test_buffer EXCLUDE_FROM_ALL csrc/test_buffer.cpp)
     target_link_libraries(test_buffer amazonCorrettoCryptoProvider)
+
+    add_executable(test_hpke EXCLUDE_FROM_ALL csrc/test_hpke.cpp)
+    target_link_libraries(test_hpke amazonCorrettoCryptoProvider)
 endif()
 
 #### Start of feature tests
@@ -792,7 +796,15 @@ add_jar(
 set_target_properties(tests-code-jar PROPERTIES EXCLUDE_FROM_ALL 1)
 
 # Our tests have some custom resources they rely upon as well. We'll just bundle the whole tests directory
-# to make this easy.
+# to make this easy. Rebuild the jar when any of those resources change. The compiled tests are tracked
+# through tests-code-jar instead. As above, CONFIGURE_DEPENDS needs CMake 3.12.
+if (${CMAKE_VERSION} VERSION_LESS "3.12.0")
+    file(GLOB_RECURSE ACCP_TEST_RESOURCES "tst/*")
+else()
+    file(GLOB_RECURSE ACCP_TEST_RESOURCES CONFIGURE_DEPENDS "tst/*")
+endif()
+list(FILTER ACCP_TEST_RESOURCES EXCLUDE REGEX "\\.java$")
+
 set(TESTS_JAR "${CMAKE_CURRENT_BINARY_DIR}/tests.jar")
 add_custom_command(
     OUTPUT ${TESTS_JAR}
@@ -800,6 +812,8 @@ add_custom_command(
     COMMAND ${Java_JAR_EXECUTABLE} uf ${TESTS_JAR}.tmp.jar -C ${CMAKE_CURRENT_SOURCE_DIR}/tst .
     COMMAND ${CMAKE_COMMAND} -E copy ${TESTS_JAR}.tmp.jar ${TESTS_JAR}
     DEPENDS tests-code-jar
+        $<TARGET_PROPERTY:tests-code-jar,JAR_FILE>
+        ${ACCP_TEST_RESOURCES}
 )
 add_custom_target(tests-jar DEPENDS ${TESTS_JAR})
 set_property(TARGET tests-jar PROPERTY JAR_FILE ${TESTS_JAR})
@@ -1052,6 +1066,13 @@ if(ENABLE_NATIVE_TEST_HOOKS)
         COMMAND $<TARGET_FILE:test_buffer>
     )
     add_dependencies(check check-buffer)
+
+    add_custom_target(check-hpke
+        COMMAND ${CMAKE_COMMAND} -E copy ${OPENSSL_CRYPTO_LIBRARY} $<TARGET_FILE_DIR:test_hpke>
+        COMMAND $<TARGET_FILE:test_hpke>
+        DEPENDS test_hpke
+    )
+    add_dependencies(check check-hpke)
 endif()
 
 add_custom_target(coverage
