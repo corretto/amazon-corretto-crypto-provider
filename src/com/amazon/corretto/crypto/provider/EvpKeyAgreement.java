@@ -48,6 +48,10 @@ class EvpKeyAgreement extends KeyAgreementSpi {
       throw new IllegalStateException("KeyAgreement has not been initialized");
     }
 
+    // A phase that throws must leave the agreement incomplete, or a caller that catches the
+    // exception can retrieve the previous peer's secret from generateSecret().
+    reset();
+
     if (!keyType_.publicKeyClass.isAssignableFrom(key.getClass())) {
       throw new InvalidKeyException(
           "Expected key of type " + keyType_.publicKeyClass + " not " + key.getClass());
@@ -60,7 +64,6 @@ class EvpKeyAgreement extends KeyAgreementSpi {
         secret = agree(publicKey);
         return null;
       } else {
-        secret = null;
         throw new IllegalStateException("Only single phase agreement is supported");
       }
     } finally {
