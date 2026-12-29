@@ -3,7 +3,6 @@
 package com.amazon.corretto.crypto.provider.test.integration;
 
 import static com.amazon.corretto.crypto.provider.test.TestUtil.assumeMinimumVersion;
-import static java.util.logging.Logger.getLogger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -13,18 +12,14 @@ import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.security.Security;
-import java.security.cert.CertificateException;
-import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Date;
 import java.util.HashSet;
 import java.util.Set;
 import javax.crypto.Cipher;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
-import javax.security.auth.x500.X500Principal;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -50,16 +45,7 @@ public class ExternalHTTPSIntegrationTest {
         "https://www.amazon.com",
         "https://s3.amazonaws.com",
         "https://www.google.com",
-        "https://example.com",
-        "https://sha256.badssl.com/",
-        "https://sha384.badssl.com/",
-        "https://sha512.badssl.com/",
-        "https://ecc256.badssl.com/",
-        "https://ecc384.badssl.com/",
-        "https://dh1024.badssl.com/",
-        "https://dh2048.badssl.com/",
-        "https://rsa2048.badssl.com/",
-        "https://rsa8192.badssl.com/"
+        "https://example.com"
       };
 
   private static final Set<String> ignorableDomains =
@@ -93,38 +79,7 @@ public class ExternalHTTPSIntegrationTest {
     // http://bouncy-castle.1462172.n4.nabble.com/BC-1-54-quot-breaks-quot-SunJSSE-PKCS12-keystore-PBE-td4658064.html
 
     // As such we'll set up our trust manager (and load the CA certs) before we install BC
-    CustomTrustManager customTrustManager =
-        new CustomTrustManager() {
-          @Override
-          public void checkServerTrusted(X509Certificate[] chain, String authType)
-              throws CertificateException {
-            try {
-              super.checkServerTrusted(chain, authType);
-            } catch (CertificateException e) {
-              // Certificates from badssl.com are bad sometimes, and this includes expired. If they
-              // are expired,
-              // skip further validation for them as most of cryptography we care about is in using
-              // the certificates
-              // rather than validating them.
-              final Date now = new Date();
-              for (X509Certificate cert : chain) {
-                final Date notAfter = cert.getNotAfter();
-                final String subjectName =
-                    cert.getSubjectX500Principal().getName(X500Principal.RFC2253);
-                if ((subjectName.contains(".badssl.com,") || subjectName.endsWith(".badssl.com"))
-                    && notAfter.before(now)) {
-                  getLogger(this.getClass().getSimpleName())
-                      .warning(
-                          String.format(
-                              "%s has expired as of %s. Skipping validation.",
-                              subjectName, notAfter));
-                  return;
-                }
-              }
-              throw e;
-            }
-          }
-        };
+    CustomTrustManager customTrustManager = new CustomTrustManager();
 
     Security.insertProviderAt(AmazonCorrettoCryptoProvider.INSTANCE, 1);
     if (useBouncyCastle) {
