@@ -13,8 +13,7 @@ import javax.net.ssl.X509TrustManager;
 
 /**
  * This adds Amazon Trust roots to the default set of trusted CA root certificates, allowing us to
- * connect to the amazontrust.com test sites. It also skips validation of expired certificates
- * because external sites sometimes let them expire incorrectly.
+ * connect to the amazontrust.com test sites.
  */
 class CustomTrustManager implements X509TrustManager {
   private final X509TrustManager defaultTrustManager;
