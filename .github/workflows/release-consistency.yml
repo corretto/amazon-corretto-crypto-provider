@@ -1,0 +1,61 @@
+name: Release consistency
+
+# Catches release-prep mistakes at PR time. The version in build.gradle names the next release, so
+# it must always be unreleased. `pins` runs on every PR: the version and AWS-LC pins must agree,
+# including the README row for that version. `unreleased` runs only on PRs that change the
+# version, and fails if that version is already published or has no CHANGELOG section.
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  pins:
+    name: Pins agree
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - run: tests/ci/release/check-pins.sh
+
+  version:
+    name: Detect version change
+    runs-on: ubuntu-24.04
+    outputs:
+      changed: ${{ steps.compare.outputs.changed }}
+      version: ${{ steps.compare.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: compare
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          read_version() { sed -nE "s/^version = '([^']+)'.*/\1/p"; }
+          git fetch --quiet --depth=1 origin "$BASE_SHA"
+          base=$(git show "$BASE_SHA:build.gradle" | read_version)
+          head=$(read_version < build.gradle)
+          echo "base $base, head $head"
+          echo "version=$head" >> "$GITHUB_OUTPUT"
+          echo "changed=$([ "$base" != "$head" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  unreleased:
+    name: New version is unreleased
+    needs: version
+    if: needs.version.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - env:
+          VERSION: ${{ needs.version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: tests/ci/release/check-unreleased.sh "$VERSION"
