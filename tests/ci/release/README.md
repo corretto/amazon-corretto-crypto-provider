@@ -1,13 +1,16 @@
 # Release build, signing, and publishing
 
 These scripts back `.github/workflows/release-build.yml`, the manually dispatched workflow that builds,
-signs, smoke-tests, and stages ACCP release jars. It runs only on the CodeBuild-hosted runners for
+signs, smoke-tests, stages, and publishes ACCP release jars. It runs only on the CodeBuild-hosted runners for
 `corretto/amazon-corretto-crypto-provider`; on a fork the jobs queue and never start.
 
 | File | Role |
 |---|---|
 | `sign.sh` | JCE-signs (`jarsigner`) each platform jar and GPG-signs every jar and the POM, then verifies both |
 | `publish.sh` | Uploads a Central Portal bundle as a `USER_MANAGED` deployment, waits for `VALIDATED`, and (with `STAGED_JARS_DIR`) downloads the staged platform jars back and checks they match the bundle |
+| `preflight.sh` | Runs first. Fails a `release` run if the version is already on Maven Central, and decides whether the run publishes (see below) |
+| `promote.sh` | Publishes this run's two staged deployments to Maven Central and waits for `PUBLISHED`. First checks they are exactly the non-FIPS and FIPS artifacts of the version being released |
+| `portal-api.sh` | Portal token and authenticated `curl`, sourced by `publish.sh` and `promote.sh` |
 | `smoke-test.sh` | Runs the smoke tests against one platform jar; shared by the `smoke-test`, staged-test, and `post-release-validation` jobs |
 | `portal_bundle.py` | Assembles the signed files into one Portal bundle per artifact (FIPS and non-FIPS), with checksums. Fails if any file lacks a signature. Runs in place of Gradle on the `sign` runner, which can read the signing secrets |
 | `ReleaseSmokeTest.java`, `ReleaseSmokeTestMlKem.java` | Load a signed platform jar as the JCA provider and check it works |
@@ -25,6 +28,21 @@ The `signing-keys` input selects what runs:
 | `smoke-test`: every unsigned platform jar on JDK 17 and 25 | yes | yes | yes |
 | `staged-test-linux` (JDK 17) and `staged-test-macos` (JDK 17 and 25): JCE-verify and smoke-test the jars downloaded from Portal staging | - | - | yes |
 | `delete-staged-artifact`: deletes the staged-jar workflow artifact, even if a staged test failed | - | - | yes |
+| `promote`: publishes the staged deployments to Maven Central | - | - | only on a release tag |
+| `post-release-validation`: tests the jars downloaded from Maven Central | - | - | only on a release tag |
+
+**A `release` run on a tag publishes to Maven Central, which cannot be undone.** There is no approval step.
+`promote` runs only if all of these pass:
+
+- The tag equals the `build.gradle` version, is on `main`, and neither artifact is on Maven Central (`preflight`).
+- The smoke tests pass, both signatures verify, and Portal validation succeeds.
+- The jars downloaded back from staging match the bundle and pass the staged tests.
+
+A `release` run on a branch stops at staging. Use that to rehearse, then drop the deployments in the Portal UI.
+
+If `promote` fails, use "Re-run failed jobs". It reuses the deployments that were tested and skips any that
+already published. The two artifacts publish independently, so one can be live while the other is not. If the
+runners are unavailable, publish both deployments in the Portal UI, then dispatch `post-release-validation.yml`.
 
 Signed jars are uploaded as a workflow artifact in exactly one case: `accp-staged-release`, the jars
 downloaded back from Portal staging in a `release` run. On a public repo any signed-in GitHub user can
@@ -39,8 +57,8 @@ publishing account until someone publishes it.
 
 ## Post-release validation
 
-`.github/workflows/post-release-validation.yml` is dispatched by hand with a `version` input, after a release
-is promoted in the Central Portal. It downloads each platform jar from Maven Central and runs
+`.github/workflows/post-release-validation.yml` runs after `promote`. It can also be
+dispatched by hand with a `version` input. It downloads each platform jar from Maven Central and runs
 `smoke-test.sh` on JDK 17 and 25, on GitHub-hosted runners (linux x86_64 and aarch64, FIPS and non-FIPS, and
 macOS arm64). The download retries for about 10 minutes to cover the delay before the files appear. The
 `example-tests` job runs `examples/gradle-kt-dsl/run-tests.sh` for the version on JDK 11 and 17 on the same

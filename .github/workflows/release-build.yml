@@ -1,6 +1,10 @@
 name: ACCP release build
 
-# Builds the unsigned linux jars (non-FIPS and FIPS), then signs them in a fan-in job.
+# Builds the unsigned jars (non-FIPS and FIPS), signs them in a fan-in job, stages them in the Central
+# Portal, tests the staged jars, and publishes them to Maven Central.
+# DISPATCHING ON A RELEASE TAG WITH signing-keys=release PUBLISHES TO MAVEN CENTRAL, which cannot be
+# undone. There is no approval step: the preflight, smoke and staged tests are the gates. On a branch
+# the same run stops at Portal staging.
 # signing-keys=test signs with throwaway keys; those jars are NOT releasable: the throwaway GPG key
 # is on no public keyserver, so Central Portal validation rejects them, and Oracle JDK rejects the
 # self-signed JCE cert (OpenJDK-based JDKs do not check provider signers, so the jar still loads
@@ -13,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       signing-keys:
-        description: Keys for the sign job (none skips signing)
+        description: Keys for the sign job (none skips signing). release on a tag publishes to Maven Central
         type: choice
         options: [test, release, none]
         default: test
@@ -22,8 +26,25 @@ permissions:
   contents: read
 
 jobs:
+  preflight:
+    name: Preflight
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.preflight.outputs.version }}
+      promote: ${{ steps.preflight.outputs.promote }}
+    steps:
+      # Full history, to check that a release tag is on main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: preflight
+        run: tests/ci/release/preflight.sh ${{ inputs.signing-keys }}
+
   build-linux:
     name: Build ${{ matrix.platform }} (${{ matrix.fips && 'FIPS' || 'non-FIPS' }})
+    needs: preflight
     # CodeBuild-hosted runners (AccpPublicReleaseCDK GhaRunners stack), one project per arch. The
     # project's fleet sets the instance size. Each job gets a unique label so GitHub routes it only
     # to the runner created for it.
@@ -82,6 +103,7 @@ jobs:
 
   build-macos:
     name: Build osx-aarch_64 (non-FIPS)
+    needs: preflight
     # GitHub-hosted Apple Silicon runner, pinned to macos-15 for release traceability. Only the
     # unsigned jar is built here; signing happens in the sign job.
     runs-on: macos-15
@@ -168,6 +190,7 @@ jobs:
       AWS_REGION: us-west-2
     outputs:
       staged-artifact-id: ${{ steps.upload-staged.outputs.artifact-id }}
+      deployment-ids: ${{ steps.stage.outputs.deployment-ids }}
     steps:
       # Only the release scripts: this runner can read the signing secrets and the Portal token, so
       # it runs no build tooling.
@@ -207,8 +230,8 @@ jobs:
 
 
       # FIPS and non-FIPS are separate Maven coordinates, so each gets its own bundle and Portal
-      # deployment. Staging only: publish.sh stops at VALIDATED, and the upload is USER_MANAGED, so
-      # nothing reaches Maven Central until a person publishes it in the Portal UI.
+      # deployment. publish.sh stops at VALIDATED, and the upload is USER_MANAGED, so nothing reaches
+      # Maven Central until the promote job publishes it.
       - name: Build Portal bundles
         if: inputs.signing-keys == 'release'
         run: python3 tests/ci/release/portal_bundle.py signed bundles
@@ -216,13 +239,16 @@ jobs:
       # publish.sh also downloads the platform jars back from each VALIDATED deployment and checks
       # they match the bundle, so the staged-test jobs test exactly what is staged.
       - name: Upload Portal bundles to staging
+        id: stage
         if: inputs.signing-keys == 'release'
         env:
           STAGED_JARS_DIR: staged
+          DEPLOYMENT_IDS_FILE: deployment-ids
         run: |
           for bundle in bundles/central-bundle-*.zip; do
             tests/ci/release/publish.sh "$bundle"
           done
+          echo "deployment-ids=$(paste -s -d ' ' deployment-ids)" >> "$GITHUB_OUTPUT"
 
       # This is the only place production-signed jars leave this job as a workflow artifact. On a
       # public repo any signed-in user can download it. The staged tests need the jars on other
@@ -331,3 +357,35 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ARTIFACT_ID: ${{ needs.sign.outputs.staged-artifact-id }}
         run: gh api --method DELETE "repos/${{ github.repository }}/actions/artifacts/$ARTIFACT_ID"
+
+  # Publishes the deployments this run staged and tested. If it fails partway, use "Re-run failed
+  # jobs": that reuses the same deployments and skips any already published. "Re-run all jobs" stops
+  # at preflight once either artifact is on Maven Central.
+  promote:
+    name: Publish ${{ needs.preflight.outputs.version }} to Maven Central
+    needs: [preflight, sign, staged-test-linux, staged-test-macos]
+    if: needs.preflight.outputs.promote == 'true'
+    # Same runner type as sign: it can read the Portal token.
+    runs-on:
+      - codebuild-accp-gha-x86_64-${{ github.run_id }}-${{ github.run_attempt }}
+      - promote
+    env:
+      AWS_REGION: us-west-2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: tests/ci/release
+          persist-credentials: false
+
+      - name: Publish staged deployments
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          DEPLOYMENT_IDS: ${{ needs.sign.outputs.deployment-ids }}
+        run: tests/ci/release/promote.sh "$VERSION" $DEPLOYMENT_IDS
+
+  post-release-validation:
+    name: Post-release
+    needs: [preflight, promote]
+    uses: ./.github/workflows/post-release-validation.yml
+    with:
+      version: ${{ needs.preflight.outputs.version }}
